@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-code-index)](https://www.npmjs.com/package/dsh-code-index)
 [![CI](https://github.com/lemonxiny55/dsh-code-index/actions/workflows/ci.yml/badge.svg)](https://github.com/lemonxiny55/dsh-code-index/actions)
 
-English | [中文](README.zh.md) · [v0.14.1 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.1) · [npm v0.14.1](https://www.npmjs.com/package/dsh-code-index/v/0.14.1) · [CHANGELOG](CHANGELOG.md)
+English | [中文](README.zh.md) · [v0.14.2 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.2) · [npm v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [CHANGELOG](CHANGELOG.md)
 
 > **See the blast radius before your AI edits the code.**
 >
@@ -24,7 +24,7 @@ English | [中文](README.zh.md) · [v0.14.1 Release](https://github.com/lemonxi
 Requires **Node ≥ 22** (validated on Node 22/24) and a compatible DSH profile with matched first-party DSH packages:
 
 ```sh
-dsh plugin --profile desktop add dsh-code-index@0.14.1
+dsh plugin --profile desktop add dsh-code-index@0.14.2
 ```
 
 Restart DSH Desktop after installation, then try asking your Agent:
@@ -41,7 +41,7 @@ Or try `code_context` on an existing bug:
 ### Web profile
 
 ```sh
-npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.1
+npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.2
 npx @deepseek-ai/dsh@0.2.1-rc.2 web
 ```
 
@@ -49,7 +49,7 @@ You can also install against a matching `0.2.0-rc.2` or `0.2.3-alpha.2` profile 
 
 ```sh
 # from npm (prebuilt)
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.1
+npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.2
 
 # or from a directory containing this checkout
 npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add ./dsh-code-index
@@ -139,7 +139,7 @@ A change to `normalize()` → inspect callers and a test lead → click a relati
 
 ![Impact X-Ray in actual DSH Desktop: changed normalize function, callers, tests and clickable source evidence](assets/impact-xray-mvp.gif)
 
-[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](docs/archive/IMPACT_XRAY_MVP.md) · [Install v0.14.0 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [Project](https://github.com/lemonxiny55/dsh-code-index)
+[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](docs/archive/IMPACT_XRAY_MVP.md) · [Install v0.14.2 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [Project](https://github.com/lemonxiny55/dsh-code-index)
 
 Ask the Agent to call `code_change_context` with `{"repoRoot":"/absolute/path/to/repo","outputFormat":"xray"}`, expand the tool result, choose **Expand view**, and click any arrow:
 
@@ -245,7 +245,11 @@ Each Git worktree gets its own on-disk index and change state (up to 4 contexts 
 ## Validation Boundaries, Technical Specs & Release History
 
 <details>
-<summary>Validation boundaries & historical release acceptance (v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0)</summary>
+<summary>Validation boundaries & historical release acceptance (v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0)</summary>
+
+### v0.14.2 — Compact Tool Schemas, Slim Review Brief & `oh_modules` Exclusion
+
+- **Verification scope:** Verified locally via `pnpm typecheck`, full Vitest suites (`pnpm test`, including prompt/Review Brief budget ceilings, `oh_modules` no-`.gitignore` HarmonyOS regression, and docs-sync checks), production ESM/DTS/client builds (`pnpm build`), clean tarball `ToolRuntime` smoke (`pnpm release:smoke` against `dsh-code-index@0.14.2`), and a live 2-turn real-Agent session on **DSH Desktop `0.2.3-alpha.2`** (`DeepSeek-V4.1-Flash High`: 0 redundant `code_map`/`xray` calls, 0 `sym:v1` misuses, compact `Review Brief` verified, and `Impact X-Ray` Desktop card rendered with 0 plugin console errors).
 
 ### v0.14.1 — DSH `0.2.x` & `0.2.3-alpha.2` Compatibility Patch
 

@@ -444,15 +444,10 @@ try {
     assert.match(v14Refs.value, /apps\/web\/src\/page\.ts/)
     assert.match(v14Refs.value, /tsconfig-path\+reexport\(1\)/)
 
-    const v14Review5k = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'review', budgetChars: 5000 })
-    assert.equal(v14Review5k.value.brief.status, 'bounded')
-    assert.equal(v14Review5k.value.brief.verification, 'not-run')
-    assert.ok(JSON.stringify(v14Review5k.value).length <= 5000)
-
-    const v14Review = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'review', budgetChars: 8000 })
+    const v14Review = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'review', budgetChars: 5000 })
     assert.equal(v14Review.value.brief.status, 'bounded')
     assert.equal(v14Review.value.brief.verification, 'not-run')
-    assert.ok(JSON.stringify(v14Review.value).length <= 8000)
+    assert.ok(JSON.stringify(v14Review.value).length <= 5000)
     assert.ok(
       v14Review.value.brief.relations.some(
         r => r.kind === 'call' && r.name === 'mountPage' && r.resolution === 'exact' && r.via?.via === 'tsconfig-path+reexport(1)',
@@ -471,7 +466,7 @@ try {
     )
     assert.ok(
       v14Review.value.brief.crossPackageImpact?.some(row => row.fromPackage === '@smoke/core' && row.toPackage === '@smoke/web'),
-      'Review Brief must summarize cross-package impact',
+      'Review Brief must summarize cross-package impact under budgetChars: 5000',
     )
     const v14Xray = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'xray' })
     assert.ok(

@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-code-index)](https://www.npmjs.com/package/dsh-code-index)
 [![CI](https://github.com/lemonxiny55/dsh-code-index/actions/workflows/ci.yml/badge.svg)](https://github.com/lemonxiny55/dsh-code-index/actions)
 
-[English](README.md) | 中文 · [v0.14.1 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.1) · [npm v0.14.1](https://www.npmjs.com/package/dsh-code-index/v/0.14.1) · [CHANGELOG](CHANGELOG.md)
+[English](README.md) | 中文 · [v0.14.2 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.2) · [npm v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [CHANGELOG](CHANGELOG.md)
 
 > **在 AI 动手改代码之前，先看清“爆炸半径”。**
 >
@@ -24,7 +24,7 @@
 需要 **Node ≥ 22**（已在 Node 22/24 验证），并确保 DSH 宿主中的第一方包版本配套。用 Desktop 自带的 `dsh` CLI 一行安装：
 
 ```sh
-dsh plugin --profile desktop add dsh-code-index@0.14.1
+dsh plugin --profile desktop add dsh-code-index@0.14.2
 ```
 
 安装后重启 DSH Desktop，即可直接向 Agent 发送试用指令：
@@ -41,7 +41,7 @@ dsh plugin --profile desktop add dsh-code-index@0.14.1
 ### Web profile 安装
 
 ```sh
-npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.1
+npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.2
 npx @deepseek-ai/dsh@0.2.1-rc.2 web
 ```
 
@@ -49,7 +49,7 @@ npx @deepseek-ai/dsh@0.2.1-rc.2 web
 
 ```sh
 # 从 npm（预编译）
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.1
+npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.2
 
 # 或从包含本仓库检出副本的目录
 npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add ./dsh-code-index
@@ -139,7 +139,7 @@ node.exe scripts\fix-wsl-links.mjs C:\Users\you\.dsh\profiles\web   # dsh profil
 
 ![真实 DSH Desktop 中的 Impact X-Ray：变更的 normalize、调用者、测试与可点击的源码证据](assets/impact-xray-mvp.gif)
 
-[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.0](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
+[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
 
 让 Agent 调用 `code_change_context` 并传入 `{"repoRoot":"D:/absolute/path/to/repo","outputFormat":"xray"}`，展开工具结果，选择“放大查看”，再点击任意箭头：
 
@@ -245,7 +245,11 @@ node scripts/impact-xray-demo.mjs D:/absolute/path/to/new-demo-repo
 ## 严谨声明、技术细节与历史验收
 
 <details>
-<summary>验证边界与历史版本验收记录（v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0）</summary>
+<summary>验证边界与历史版本验收记录（v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0）</summary>
+
+### v0.14.2 — 工具 Schema 瘦身、紧凑 Review Brief 与 `oh_modules` 排除
+
+- **验收范围：** 已通过本地 `pnpm typecheck`、全量 Vitest 套件（`pnpm test`，含工具 Schema/Review Brief 预算基线、无 `.gitignore` 鸿蒙 `oh_modules` 回归与文档同步校验）、ESM/DTS/Client 生产构建（`pnpm build`）、干净 tarball `ToolRuntime` 冒烟验收（`pnpm release:smoke`，`dsh-code-index@0.14.2`），以及 **DSH Desktop `0.2.3-alpha.2`** 真实双回合 Agent 会话实机验证（`DeepSeek-V4.1-Flash High`：0 次冗余 `code_map`/`xray` 调用、0 次 `sym:v1` 误传、新版紧凑 `Review Brief` 实测通过、`Impact X-Ray` 桌面卡片渲染正常且本插件 0 控制台报错）。
 
 ### v0.14.1 — DSH `0.2.x` 与 `0.2.3-alpha.2` 兼容补丁
 

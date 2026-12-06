@@ -9,6 +9,7 @@ import type { IndexOptions } from './types.js'
 
 export const DEFAULT_EXCLUDED_DIRS = [
   'node_modules',
+  'oh_modules',
   '.git',
   '.idea',
   '.vscode',

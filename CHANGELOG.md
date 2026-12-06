@@ -2,6 +2,14 @@
 
 All notable changes to dsh-code-index are documented here.
 
+## 0.14.2 — Compact Tool Schemas, Slim Review Brief & `oh_modules` Exclusion
+
+- **Fix (`src/scan.ts`):** Add `oh_modules` to `DEFAULT_EXCLUDED_DIRS` so HarmonyOS repositories without a `.gitignore` skip third-party packages cleanly, backed by a dedicated no-`.gitignore` HarmonyOS regression test.
+- **Fix (`Review Brief` gaps):** Eliminate duplicate `*-in-analysis` gap tokens and shorten the verbose entry-path omission token to `entry-paths-omitted`.
+- **Perf (Tool Schemas):** Slim the default 7-tool runtime JSON schema by 30.6% (6,796 B → 4,716 B; pure description prose -47.9%, 4,366 B → 2,276 B), fix description drift across `code_index`, `code_symbols`, and `code_refs`, and tighten tool routing cues to prevent `sym:v1` ID guesses, redundant `code_map` calls, and unrequested `xray` calls.
+- **Perf (`Review Brief` Rendering):** Compact the `Review Brief` header, 12-char short SHA, timestamp, scope/index, and `Impact(d1)` lines (0-item skeleton `text` -59.3%, 874 → 356 chars; `{text, brief}` envelope -33.5%, 1,630 → 1,084 chars), ensuring all five `v0.14.0` fields (including `commandLead` and `crossPackageImpact`) stay intact under `budgetChars: 5000`.
+- **Verified (DSH Desktop `0.2.3-alpha.2`):** Real-session live acceptance on `DeepSeek-V4.1-Flash High` confirmed 0 redundant `code_map`/`xray` calls, 0 `sym:v1` misuses, and 0 console errors on the rendered `Impact X-Ray` Desktop card.
+
 ## 0.14.1 — DSH 0.2.x & 0.2.3-alpha.2 Compatibility
 
 - **Broaden DSH `0.2.x` & Cordis `4.x` Peer Ranges:** Expand `@deepseek-ai/dsh-tools` `peerDependencies` to `>=0.2.0-rc.2 <0.3.0 || >=0.2.1-0 <0.3.0 || >=0.2.2-0 <0.3.0 || >=0.2.3-0 <0.3.0 || >=0.2.4-0 <0.3.0 || >=0.2.5-0 <0.3.0` and optional `@deepseek-ai/cordis` `peerDependencies` to `>=4.0.1 <5.0.0 || >=4.0.5-0 <5.0.0 || >=4.1.0-0 <5.0.0 || >=4.2.0-0 <5.0.0 || >=4.3.0-0 <5.0.0 || >=4.4.0-0 <5.0.0 || >=4.5.0-0 <5.0.0`, enabling normal npm/pnpm peer resolution with DSH `0.2.3-alpha.2` (`@deepseek-ai/cordis@4.2.0-alpha.1`) without `--force` or `--legacy-peer-deps` while keeping `<0.3.0` / `<5.0.0` upper bounds.

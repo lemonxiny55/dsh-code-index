@@ -121,17 +121,16 @@ export const tools = [
   defineTool({
     name: 'code_index',
     description:
-      'Manage the code index: status or (re)build it for the current workspace. Auto-builds the first time it is queried. Returns file/symbol counts and the index location.',
+      'Inspect or rebuild the code index (auto-builds on first query). Returns repo path, counts, languages, and parse warnings.',
     parameters: {
       action: {
         type: 'string',
         enum: ['status', 'build'],
-        description: '"status" (default) reports without forcing a rebuild; "build" forces a fresh scan.',
+        description: '"status" (default) or "build" (rescan).',
       },
       repoRoot: {
         type: 'string',
-        description:
-          'Optional absolute repo path. Defaults to the workspace root of the current session.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -161,24 +160,24 @@ export const tools = [
   defineTool({
     name: 'code_symbols',
     description:
-      'List symbols (functions, classes, interfaces, types, methods, variables) in the current repo. Filter by name substring, file path substring, or symbol kind. Results are exported-first, alphabetically ordered.',
+      'Filter symbols by name/path/kind/export and return sym:v1:... IDs (for code_change_context.symbols). Ranked: exported, score, caller fan-in, name.',
     parameters: {
       query: {
         type: 'string',
-        description: 'Substring of the symbol name to match (case-insensitive). Omit to list all.',
+        description: 'Name substring (case-insensitive).',
       },
       file: {
         type: 'string',
-        description: 'Substring of the repo-relative file path to match, e.g. "src/core".',
+        description: 'Relative path substring, e.g. "src/core".',
       },
       kind: {
         type: 'string',
         enum: ['function', 'method', 'class', 'interface', 'type', 'enum', 'variable', 'field'],
-        description: 'Only return symbols of this kind.',
+        description: 'Symbol kind.',
       },
       exportedOnly: {
         type: 'boolean',
-        description: 'Only exported (module-level public) symbols.',
+        description: 'Exported symbols only.',
       },
       limit: {
         type: 'number',
@@ -186,7 +185,7 @@ export const tools = [
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -230,12 +229,12 @@ export const tools = [
   defineTool({
     name: 'code_search',
     description:
-      'Ranked symbol search over the repo index: exact > prefix > substring name matches, exported symbols first. Results carry a relevance score and file:line, so the model can locate definitions quickly.',
+      'Ranked symbol lookup by name (exact > prefix > substring > subsequence; exported/fan-in first). No IDs; use code_symbols for IDs.',
     parameters: {
       query: {
         type: 'string',
         required: true,
-        description: 'Symbol name (or fragment) to find.',
+        description: 'Symbol name or fragment.',
       },
       limit: {
         type: 'number',
@@ -243,7 +242,7 @@ export const tools = [
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -276,11 +275,11 @@ export const tools = [
   defineTool({
     name: 'code_map',
     description:
-      'Return a bounded, ranked map of the current repo (top files by symbol density, with their key symbols and lines). The model can call this once per session to build an internal model of the codebase before browsing files.',
+      'Bounded ranked repo map (density + import PageRank). Call only if system prompt lacks a map or for another repoRoot.',
     parameters: {
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -307,25 +306,25 @@ export const tools = [
   defineTool({
     name: 'code_refs',
     description:
-      'Trace a symbol through the call graph: who calls it (callers) and what it calls (callees), resolved to in-repo definitions with file:line. Complements code_search — search finds a definition, code_refs shows how it is used. Resolution is name-based, so like-named symbols are reported as candidate definitions.',
+      'Trace symbol callers/callees with file:line via binding-, alias-, and re-export-aware resolution ([via: ...] provenance).',
     parameters: {
       symbol: {
         type: 'string',
         required: true,
-        description: 'Symbol name to trace (case-sensitive).',
+        description: 'Symbol name (case-sensitive).',
       },
       direction: {
         type: 'string',
         enum: ['callers', 'callees', 'both'],
-        description: 'Which side of the call graph to return (default "both").',
+        description: 'Default "both".',
       },
       limit: {
         type: 'number',
-        description: 'Max rows per side (default 50).',
+        description: 'Max rows/side (default 50).',
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -387,53 +386,53 @@ export const tools = [
   defineTool({
     name: 'code_change_context',
     description:
-      'Return the smallest change-aware context for the current diff: changed symbols, direct callers, import dependents, shortest paths to entry points, transitive impact, and likely affected tests. Relations are labeled exact / import-scoped / name-only and are bounded static evidence, not proven runtime impact; a direct caller calls a selected changed symbol at the reported call site. Candidate tests are not run and coverage is not verified. Select the change with an explicit diff, a list of files, a list of symbol ids, or (default) the working tree against baseRef.',
+      'Static change blast-radius: changed symbols, callers (where caller invokes changed symbol), import dependents, entry paths, impact, and unrun candidate tests. Defaults to working tree vs baseRef.',
     parameters: {
       outputFormat: {
         type: 'string', enum: ['text', 'xray', 'review'],
-        description: 'Default text preserves the canonical string. xray requests Impact X-Ray. review requests a bounded Review Brief with source, static impact, candidate tests and evidence gaps.',
+        description: '"text" (default), "review" (bounded Review Brief), or "xray" (same model text + Desktop graph; omit unless visual X-Ray requested).',
       },
       budgetChars: {
         type: 'number',
-        description: 'Review output only: full {text, brief} JSON character budget, 300..20000 (default 5000). This is not a model token limit and excludes host/tool overhead. Does not change text/xray.',
+        description: 'Review only: char budget 300..20000 (default 5000).',
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
       diff: {
         type: 'string',
-        description: 'Caller-supplied unified diff text; without baseRef no Git commands run, including review metadata. An explicit baseRef requests Git baseline reads.',
+        description: 'Inline unified diff (exclusive with files/symbols); no Git runs without baseRef.',
       },
       baseRef: {
         type: 'string',
-        description: 'Git ref to diff against (default "HEAD"); also the baseline read for deletions.',
+        description: 'Git base ref (default "HEAD"); baseline for deletions.',
       },
       files: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Repo-relative files to treat as wholly changed (mutually exclusive with diff/symbols).',
+        description: 'Repo-relative changed files (exclusive with diff/symbols).',
       },
       symbols: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Exact SymbolInfo.id values returned by code_symbols (sym:v1:...), not names or file::name; mutually exclusive with diff/files. Omit to use the working tree diff.',
+        description: 'sym:v1:... IDs from code_symbols ONLY (never names or file::name); exclusive with diff/files.',
       },
       maxDepth: {
         type: 'number',
-        description: 'Transitive caller depth, 1..6 (default 3).',
+        description: 'Depth 1..6 (default 3).',
       },
       maxImpact: {
         type: 'number',
-        description: 'Max direct-caller / impact / dependent rows, 1..200 (default 40).',
+        description: 'Max caller/impact/dep rows 1..200 (default 40).',
       },
       maxPaths: {
         type: 'number',
-        description: 'Max entry-point paths, 1..50 (default 10).',
+        description: 'Max entry paths 1..50 (default 10).',
       },
       maxTests: {
         type: 'number',
-        description: 'Max affected-test rows, 1..100 (default 20).',
+        description: 'Max test rows 1..100 (default 20).',
       },
     },
     output: {
@@ -500,32 +499,32 @@ export const tools = [
   defineTool({
     name: 'code_context',
     description:
-      'Return the smallest useful structural context for a code task. Pass the task in plain language; the deterministic router combines ranked symbols, relevant files, call/import relationships, repository structure, current Git changes, affected tests, provenance, and a hard character budget. Existing specialized tools remain available for focused follow-up queries.',
+      'Bounded structural context for a plain-language task: ranked source excerpts, call/import relations, Git changes, candidate tests, and gaps.',
     parameters: {
       outputFormat: {
         type: 'string', enum: ['text', 'pack'],
-        description: 'Default text preserves the canonical string return; pack explicitly requests the selected ContextPack DTO.',
+        description: '"text" (default); "pack" yields same model text + raw ContextPack DTO (Host API only).',
       },
       task: {
         type: 'string',
         required: true,
-        description: 'The code task or question the agent is currently trying to complete.',
+        description: 'Plain-language task or question.',
       },
       budgetChars: {
         type: 'number',
-        description: 'Hard output budget in characters (default 5000).',
+        description: 'Char budget 300..20000 (default 5000).',
       },
       maxFiles: {
         type: 'number',
-        description: 'Maximum relevant files to include (default 12).',
+        description: 'Max files (default 12).',
       },
       maxSymbols: {
         type: 'number',
-        description: 'Maximum primary symbols to include (default 10).',
+        description: 'Max primary symbols (default 10).',
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {
@@ -572,15 +571,15 @@ export const tools = [
   defineTool({
     name: 'code_health',
     description:
-      'Report structural health from the import graph: circular dependencies (import cycles) and orphan modules (symbol-bearing files that nothing imports and that import nothing, excluding entry points and tests).',
+      'Report import-graph cycles and orphan modules (excluding entry points and tests).',
     parameters: {
       limit: {
         type: 'number',
-        description: 'Max cycles and orphan rows to list (default 50).',
+        description: 'Max rows per section (default 50).',
       },
       repoRoot: {
         type: 'string',
-        description: 'Optional absolute repo path; defaults to the session workspace root.',
+        description: 'Repo path (default: session).',
       },
     },
     output: {

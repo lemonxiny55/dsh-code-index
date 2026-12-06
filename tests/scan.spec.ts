@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { buildIndex } from '../src/buildIndex.js'
 import { isGitIgnoredPath, scanRepo, type GitIgnoreMatcherCache } from '../src/scan.js'
 
 const roots: string[] = []
@@ -80,5 +81,40 @@ describe('Git ignore directory semantics (Issue #2)', () => {
     await check(['src/drop.generated.ts', 'src/keep.generated.ts', 'src/local/a.ts'])
     await rm(path.join(root, 'src/.gitignore'))
     await check(['src/local/a.ts'])
+  })
+})
+
+describe('default third-party directory exclusions', () => {
+  it('skips node_modules and oh_modules .ets/.ts files even without .gitignore', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-code-oh-modules-'))
+    roots.push(root)
+    await mkdir(path.join(root, '.git'), { recursive: true })
+
+    const files: Record<string, string> = {
+      'entry/src/main/ets/Page.ets': '@Component\nexport struct AppPage { build() {} }\n',
+      'src/app.ts': 'export function appMain() { return 1 }\n',
+      'oh_modules/@ohos/ui/Index.ets': '@Component\nexport struct ThirdPartyUi { build() {} }\n',
+      'oh_modules/vendor/helper.ts': 'export function thirdPartyHelper() { return 2 }\n',
+      'node_modules/pkg/index.ts': 'export function nodePkgFn() { return 3 }\n',
+      'node_modules/pkg/Card.ets': '@Component\nexport struct NodePkgCard { build() {} }\n',
+    }
+    for (const [rel, contents] of Object.entries(files)) {
+      const abs = path.join(root, ...rel.split('/'))
+      await mkdir(path.dirname(abs), { recursive: true })
+      await writeFile(abs, contents, 'utf8')
+    }
+
+    const scanned = (await scanRepo(root)).map((file) => file.rel).sort()
+    expect(scanned).toEqual(['entry/src/main/ets/Page.ets', 'src/app.ts'])
+
+    const index = await buildIndex(root)
+    expect(index.files.map((file) => file.path).sort()).toEqual(['entry/src/main/ets/Page.ets', 'src/app.ts'])
+    const names = index.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))
+    expect(names).toContain('AppPage')
+    expect(names).toContain('appMain')
+    expect(names).not.toContain('ThirdPartyUi')
+    expect(names).not.toContain('thirdPartyHelper')
+    expect(names).not.toContain('nodePkgFn')
+    expect(names).not.toContain('NodePkgCard')
   })
 })

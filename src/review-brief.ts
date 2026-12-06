@@ -139,34 +139,77 @@ function formatCycleWarning(entry: ReviewCycleWarning): string {
   return `cycle-warning: ${chain}${entry.truncated ? ` (+${entry.totalFiles - entry.files.length} more)` : ''}`
 }
 
+function shortRef(ref: string | null | undefined): string | null {
+  if (!ref) return null
+  return /^[a-f0-9]{13,}$/i.test(ref) ? ref.slice(0, 12) : ref
+}
+
+function compactIso(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
 export function renderReviewBrief(brief: ReviewBrief): string {
   if (brief.status === 'omitted') return 'Review Brief omitted: budget. Static only; tests not run.'
   const r = brief.repository, s = brief.summary
-  const lines = ['Review Brief — indexed static only; runtime behavior not proven.',
-    `Repo/worktree: ${r.root}`, `HEAD: ${r.head ?? 'unavailable'}; base: ${r.baseRef ?? 'not provided'}; dirty: ${r.dirty ?? 'unknown'}`,
-    `Index built: ${new Date(r.indexedAt).toISOString()}; metadata observed: ${new Date(r.observedAt).toISOString()}`,
-    'Snapshot: non-atomic; re-query after edits.',
-    `Selection: ${s.source}; ${s.changes} changed symbols, ${s.relations} static relations, ${s.tests} candidate tests, ${s.unmapped} unmapped changes.`,
-    `Index: ${s.index.parsed} parsed, ${s.index.partial} partial, ${s.index.failed} failed, ${s.index.unknown} unknown; parsed is not semantic proof.`]
-  if (s.relations === 0) lines.push('No static relationships found in this analysis; not proof of no callers or runtime impact.')
+  const headShort = shortRef(r.head)
+  const baseShort = shortRef(r.baseRef)
+  const gitLine = headShort && baseShort && r.head === r.baseRef
+    ? `Git: HEAD=base ${headShort}; dirty=${r.dirty ?? 'unknown'}`
+    : `Git: HEAD=${headShort ?? 'n/a'}; base=${baseShort ?? 'n/a'}; dirty=${r.dirty ?? 'unknown'}`
+  const idxTime = compactIso(r.indexedAt)
+  const obsTime = compactIso(r.observedAt)
+  const timeLine = Math.abs(r.observedAt - r.indexedAt) < 60_000
+    ? `Time: ${idxTime}`
+    : `Time: indexed ${idxTime}; observed ${obsTime}`
+  const indexParts: string[] = []
+  if (s.index.parsed) indexParts.push(`${s.index.parsed} parsed`)
+  if (s.index.partial) indexParts.push(`${s.index.partial} partial`)
+  if (s.index.failed) indexParts.push(`${s.index.failed} failed`)
+  if (s.index.unknown) indexParts.push(`${s.index.unknown} unknown`)
+  const lines = [
+    'Review Brief [static-only; non-atomic; tests not-run]',
+    `Repo: ${r.root}`,
+    gitLine,
+    timeLine,
+    `Scope(${s.source}): ${s.changes} changes, ${s.relations} relations, ${s.tests} tests${s.unmapped ? `, ${s.unmapped} unmapped` : ''} | Index: ${indexParts.join(', ') || '0'}`,
+  ]
+  if (s.relations === 0) lines.push('0 static relations (not proof of no callers or runtime impact).')
   for (const row of brief.changes) {
-    lines.push(`Change: ${row.change} ${row.name} ${row.file}:${row.startLine}-${row.endLine} [${row.side}${row.ref ? ` @${row.ref}` : ''}; ${row.mode}]`,
-      row.code ?? `Signature only (${row.sourceGap}): ${row.signature ?? ''}`)
+    lines.push(
+      `Change: ${row.change} ${row.name} ${row.file}:${row.startLine}-${row.endLine} [${row.side}${row.ref ? ` @${shortRef(row.ref)}` : ''}; ${row.mode}]`,
+      row.code ?? `Signature (${row.sourceGap}): ${row.signature ?? ''}`,
+    )
   }
-  for (const row of brief.relations) lines.push(row.kind === 'call'
-    ? `Potential impact: ${row.name} ${row.file}:${row.line} [path ${row.resolution}; depth ${row.depth}]; via ${row.via.callSite.file}:${row.via.callSite.line} [hop ${row.via.resolution}; ${row.via.reason}${row.via.via ? `; via: ${row.via.via}` : ''}]`
-    : `Import dependent: ${row.file} -> ${row.changedFile} (${row.specifier}) [${row.resolution}${row.via ? `; via: ${row.via}` : ''}]`)
+  for (const row of brief.relations) {
+    if (row.kind === 'call') {
+      const loc = row.via.callSite.file === row.file
+        ? `${row.file}:${row.line}@${row.via.callSite.line}`
+        : `${row.file}:${row.line} @${row.via.callSite.file}:${row.via.callSite.line}`
+      const grade = row.depth === 1 || row.via.resolution === row.resolution
+        ? row.resolution
+        : `path ${row.resolution}; hop ${row.via.resolution}`
+      lines.push(`Impact(d${row.depth}): ${row.name} ${loc} [${grade}; ${row.via.reason}${row.via.via ? `; via: ${row.via.via}` : ''}]`)
+    } else {
+      lines.push(`Import: ${row.file} -> ${row.changedFile} (${row.specifier}) [${row.resolution}${row.via ? `; via: ${row.via}` : ''}]`)
+    }
+  }
   if (brief.crossPackageImpact?.length) {
     lines.push('Cross-package impact:')
     for (const row of brief.crossPackageImpact) lines.push(`  ${formatCrossPackageImpact(row)}`)
   }
-  lines.push('Candidate tests: not-run; coverage not verified.')
   for (const row of brief.tests) {
-    lines.push(`Candidate: ${row.file} [${row.resolution}; ${row.reason}]${row.commandLead ? ` — lead: ${row.commandLead}` : ''}`)
+    lines.push(`Test(not-run): ${row.file} [${row.resolution}; ${row.reason}]${row.commandLead ? ` — lead: ${row.commandLead}` : ''}`)
   }
   for (const warning of brief.warnings) lines.push(`Warning: ${warning}`)
-  lines.push(`Omitted from analysis: ${brief.omitted.changes} changes, ${brief.omitted.relations} relations, ${brief.omitted.tests} tests, ${brief.omitted.warnings} warnings; ${brief.omitted.sourceBodies} source bodies not included.`,
-    `Gaps: ${brief.gaps.join('; ')}`, `Budget (full JSON envelope): ${brief.budget.usedChars}/${brief.budget.limit}`)
+  const omittedParts: string[] = []
+  if (brief.omitted.changes) omittedParts.push(`${brief.omitted.changes} changes`)
+  if (brief.omitted.relations) omittedParts.push(`${brief.omitted.relations} relations`)
+  if (brief.omitted.tests) omittedParts.push(`${brief.omitted.tests} tests`)
+  if (brief.omitted.warnings) omittedParts.push(`${brief.omitted.warnings} warnings`)
+  if (brief.omitted.sourceBodies) omittedParts.push(`${brief.omitted.sourceBodies} source bodies`)
+  if (omittedParts.length > 0) lines.push(`Omitted: ${omittedParts.join(', ')}`)
+  if (brief.gaps.length > 0) lines.push(`Gaps: ${brief.gaps.join('; ')}`)
+  lines.push(`Budget: ${brief.budget.usedChars}/${brief.budget.limit}`)
   return lines.join('\n')
 }
 
@@ -206,12 +249,12 @@ export async function buildReviewBrief(index: RepoIndex, change: ChangeContextRe
   if (change.source === 'diff') upstreamGaps.add('git-metadata-not-collected-for-inline-diff')
   else { if (!repository.head) upstreamGaps.add('HEAD-unavailable'); if (repository.dirty === null) upstreamGaps.add('dirty-status-unavailable') }
   if (change.unmapped.length) upstreamGaps.add('unmapped-changes')
-  if (change.paths.length) upstreamGaps.add('entry-paths-not-projected; use xray for full paths')
+  if (change.paths.length) upstreamGaps.add('entry-paths-omitted')
   if (Object.values(change.truncated).some(Boolean)) upstreamGaps.add('upstream-analysis-truncated')
   if (indexStatus.partial || indexStatus.failed) upstreamGaps.add('parse-diagnostics')
   if (indexStatus.unknown) upstreamGaps.add('parse-status-unknown')
-  if (!change.changed.length) upstreamGaps.add('no-changed-symbols-in-analysis')
-  if (!change.tests.length) upstreamGaps.add('no-test-candidates-in-analysis')
+  if (!change.changed.length) upstreamGaps.add('no-changed-symbols')
+  if (!change.tests.length) upstreamGaps.add('no-test-candidates')
   if (hasUnresolvedRunner) upstreamGaps.add('verification-command-unavailable')
   if (relations.some(row => row.kind === 'call' ? Boolean(row.via.ambiguousAlias) : Boolean(row.ambiguousAlias))) {
     upstreamGaps.add('ambiguous-alias')

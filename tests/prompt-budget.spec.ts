@@ -11,20 +11,24 @@ import { buildReviewBrief, renderReviewBrief, type ReviewBriefV1 } from '../src/
 import { tools } from '../src/tools.js'
 
 /**
- * Recorded v0.14.1 prompt/budget baselines (Phase 1 lock before Phase 2 runtime slimming).
+ * Tightened Phase 2 runtime prompt & Review Brief budget baselines:
  * - Default 7 full-surface tools (codeHealth: false):
- *   - Pure prose (tool + param descriptions): 4,366 UTF-8 bytes
- *   - Full ToolRuntime JSON schema array: 6,796 UTF-8 bytes
+ *   - Pure prose (tool + param descriptions): 2,276 UTF-8 bytes (was 4,366 B, -47.9%)
+ *   - Full ToolRuntime JSON schema array: 4,716 UTF-8 bytes (was 6,796 B, -30.6%)
  * - All 8 tools (codeHealth: true):
- *   - Full ToolRuntime JSON schema array: 7,294 UTF-8 bytes
+ *   - Full ToolRuntime JSON schema array: 5,035 UTF-8 bytes (was 7,294 B, -31.0%)
+ * - Review Brief 0-item skeleton (budgetChars: 5000):
+ *   - text: 356 chars (was 874 chars, -59.3%)
+ *   - full {text, brief} envelope: 1,084 chars (was 1,630 chars, -33.5%)
  */
-const DEFAULT_7_SCHEMA_MAX_BYTES = 6_850
-const DEFAULT_7_PROSE_MAX_BYTES = 4_400
-const ALL_8_SCHEMA_MAX_BYTES = 7_350
+const DEFAULT_7_SCHEMA_MAX_BYTES = 5_000
+const DEFAULT_7_PROSE_MAX_BYTES = 2_800
+const ALL_8_SCHEMA_MAX_BYTES = 5_350
 
-const REVIEW_ZERO_ITEM_TEXT_MAX_CHARS = 950
-const REVIEW_ZERO_ITEM_ENVELOPE_MAX_CHARS = 1_700
+const REVIEW_ZERO_ITEM_TEXT_MAX_CHARS = 420
+const REVIEW_ZERO_ITEM_ENVELOPE_MAX_CHARS = 1_180
 const REVIEW_BUDGET_5000_MIN_SOURCE_RATIO = 0.11
+const REVIEW_MULTI_FUNC_5000_MIN_SOURCE_RATIO = 0.16
 
 const tempDirs: string[] = []
 afterEach(async () => {
@@ -38,7 +42,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 describe('runtime prompt and Review Brief budget baselines', () => {
-  it('locks the default 7-tool and 8-tool JSON schema byte ceilings', async () => {
+  it('locks the tightened default 7-tool and 8-tool JSON schema byte ceilings', async () => {
     const ctx = new Context()
     ctx.provide('systemPrompt', { tools: () => () => {}, section: () => () => {} })
     const runtime = new ToolRuntime(ctx)
@@ -70,7 +74,7 @@ describe('runtime prompt and Review Brief budget baselines', () => {
     }
   })
 
-  it('locks the 0-item Review Brief skeleton overhead under budgetChars: 5000', () => {
+  it('locks the tightened 0-item Review Brief skeleton overhead under budgetChars: 5000', () => {
     const fixedTs = Date.UTC(2026, 0, 1, 0, 0, 0)
     const brief: ReviewBriefV1 = {
       version: 1,
@@ -98,7 +102,7 @@ describe('runtime prompt and Review Brief budget baselines', () => {
       relations: [],
       tests: [],
       warnings: [],
-      gaps: ['no-changed-symbols-in-analysis', 'no-test-candidates-in-analysis', 'non-atomic-snapshot'],
+      gaps: ['no-changed-symbols', 'no-test-candidates', 'non-atomic-snapshot'],
       omitted: { changes: 0, relations: 0, tests: 0, warnings: 0, sourceBodies: 0 },
       budget: { limit: 5000, usedChars: 0 },
     }
@@ -111,13 +115,14 @@ describe('runtime prompt and Review Brief budget baselines', () => {
       brief.budget.usedChars = used
     }
 
-    // Baseline recorded at v0.14.1: text = 874 chars, full {text, brief} envelope = 1,630 chars (32.6% of 5000).
+    expect(text).toContain('Review Brief [static-only; non-atomic; tests not-run]')
+    expect(text).toContain('0 static relations (not proof of no callers or runtime impact).')
     expect(text.length).toBeLessThanOrEqual(REVIEW_ZERO_ITEM_TEXT_MAX_CHARS)
     expect(brief.budget.usedChars).toBeLessThanOrEqual(REVIEW_ZERO_ITEM_ENVELOPE_MAX_CHARS)
     expect(brief.budget.usedChars).toBe(JSON.stringify({ text, brief }).length)
   })
 
-  it('locks the realistic multi-caller Review Brief source-ratio baseline under budgetChars: 5000', async () => {
+  it('locks the realistic multi-caller Review Brief budget and recall baselines under budgetChars: 5000', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-review-budget-'))
     tempDirs.push(root)
     await mkdir(path.join(root, 'src'), { recursive: true })
@@ -181,10 +186,31 @@ describe('runtime prompt and Review Brief budget baselines', () => {
 
     const uniqueSourceChars = output.brief.changes.reduce((sum, row) => sum + (row.code?.length ?? 0), 0)
     const sourceRatio = uniqueSourceChars / 5000
-    // Baseline recorded at v0.14.1: 559 chars unique source (11.18% of 5000) due to template + {text, brief} envelope overhead.
-    expect(uniqueSourceChars).toBeGreaterThan(500)
+    expect(uniqueSourceChars).toBe(559)
     expect(sourceRatio).toBeGreaterThanOrEqual(REVIEW_BUDGET_5000_MIN_SOURCE_RATIO)
-    expect(output.brief.relations.length).toBeGreaterThanOrEqual(1)
-    expect(output.brief.tests.length).toBeGreaterThanOrEqual(1)
+    // Improved recall after Phase 2 template slimming (was 3 relations / 2 tests; now >= 4 / >= 4).
+    expect(output.brief.relations.length).toBeGreaterThanOrEqual(4)
+    expect(output.brief.tests.length).toBeGreaterThanOrEqual(4)
+
+    // Multi-function edit: verify higher real source density (>= 16%) fits within budgetChars: 5000.
+    const multiAfter = [
+      coreAfter.trimEnd(),
+      '',
+      'export function formatOrderSummary(customer: string, total: number, currency: string): string {',
+      '  const cleanCustomer = customer.trim() || "guest"',
+      '  const normalizedCurrency = currency.trim().toUpperCase() || "USD"',
+      '  return `${cleanCustomer}: ${normalizedCurrency} ${total.toFixed(2)}`',
+      '}',
+      '',
+    ].join('\n')
+    await writeFile(path.join(root, 'src/pricing.ts'), multiAfter, 'utf8')
+    const multiIdx = await buildIndex(root)
+    const multiChange = await buildChangeContext(multiIdx, { kind: 'git', root, baseRef: 'HEAD' })
+    const multiOut = await buildReviewBrief(multiIdx, multiChange, 5000)
+    expect(multiOut.brief.status).toBe('bounded')
+    if (multiOut.brief.status !== 'bounded') throw new Error('expected bounded multi-function ReviewBrief')
+    const multiSrc = multiOut.brief.changes.reduce((sum, row) => sum + (row.code?.length ?? 0), 0)
+    expect(multiOut.brief.changes.length).toBe(2)
+    expect(multiSrc / 5000).toBeGreaterThanOrEqual(REVIEW_MULTI_FUNC_5000_MIN_SOURCE_RATIO)
   })
 })

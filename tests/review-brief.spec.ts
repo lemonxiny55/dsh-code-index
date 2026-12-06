@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { buildIndex } from '../src/buildIndex.js'
 import { buildChangeContext, renderChangeContext } from '../src/change-context.js'
-import { buildReviewBrief, REVIEW_LIMITS, type ReviewOutput } from '../src/review-brief.js'
+import { buildReviewBrief, renderReviewBrief, REVIEW_LIMITS, type ReviewOutput } from '../src/review-brief.js'
 import { buildTaskContext } from '../src/context.js'
 import { tools, invalidateIndexCache } from '../src/tools.js'
 
@@ -97,8 +97,19 @@ it('reports real HEAD/base, dirty and index time without treating them as a snap
     dirty: true, indexedAt: index.generatedAt, snapshot: 'non-atomic' })
   expect(brief.repository.observedAt).toBeGreaterThanOrEqual(index.generatedAt)
   const shown = await buildReviewBrief(index, change)
-  expect(shown.text).toContain(`Index built: ${new Date(index.generatedAt).toISOString()}`)
-  expect(shown.text).toContain('metadata observed:')
+  const fullHead = git(root, 'rev-parse', 'HEAD').trim()
+  const compactIndexIso = new Date(index.generatedAt).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  expect(shown.text).toContain('Review Brief [static-only; non-atomic; tests not-run]')
+  expect(shown.text).toContain(`HEAD=base ${fullHead.slice(0, 12)}`)
+  expect(shown.text).toContain(`Time: ${compactIndexIso}`)
+  if (shown.brief.status === 'bounded') {
+    const delayed = {
+      ...shown.brief,
+      repository: { ...shown.brief.repository, observedAt: shown.brief.repository.indexedAt + 120_000 },
+    }
+    const delayedText = renderReviewBrief(delayed)
+    expect(delayedText).toContain(`Time: indexed ${compactIndexIso}; observed `)
+  }
   git(root, 'checkout', '--', 'core.ts')
   await mkdir(path.join(root, '.dsh-code-index')); await writeFile(path.join(root, '.dsh-code-index/cache.json'), '{}')
   const clean = bounded(await buildReviewBrief(index, change))
@@ -240,4 +251,23 @@ it('does not add Git metadata commands for caller-supplied inline diffs', async 
 it('rejects cross-root analysis before building a review', async () => {
   const { index, change } = await fixture()
   await expect(buildReviewBrief(index, { ...change, root: index.root + '-other' })).rejects.toThrow('root mismatch')
+})
+
+it('deduplicates empty-analysis gaps and emits concise entry-paths-omitted code', async () => {
+  const { root, index, change } = await fixture()
+  const withPaths = bounded(await buildReviewBrief(index, change))
+  expect(withPaths.gaps).toContain('entry-paths-omitted')
+  expect(withPaths.gaps.some(g => g.includes('entry-paths-not-projected'))).toBe(false)
+
+  await writeFile(path.join(root, 'lonely.ts'), 'export function lonelyFn() { return 1 }\n')
+  const lonelyIdx = await buildIndex(root)
+  const lonelyChange = await buildChangeContext(lonelyIdx, { kind: 'files', files: ['lonely.ts'] })
+  const lonelyBrief = bounded(await buildReviewBrief(lonelyIdx, lonelyChange))
+  expect(lonelyBrief.gaps.filter(g => g.startsWith('no-test-candidates'))).toEqual(['no-test-candidates'])
+  expect(lonelyBrief.gaps).not.toContain('no-test-candidates-in-analysis')
+
+  const emptyChange = await buildChangeContext(lonelyIdx, { kind: 'diff', root, text: '' })
+  const emptyBrief = bounded(await buildReviewBrief(lonelyIdx, emptyChange))
+  expect(emptyBrief.gaps.filter(g => g.startsWith('no-changed-symbols'))).toEqual(['no-changed-symbols'])
+  expect(emptyBrief.gaps).not.toContain('no-changed-symbols-in-analysis')
 })
