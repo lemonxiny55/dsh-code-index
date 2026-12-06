@@ -117,7 +117,7 @@ node.exe scripts\fix-wsl-links.mjs C:\Users\you\.dsh\profiles\web   # dsh profil
 | **变更环依赖预警（`cycle-warning`）** | 在 `review` 模式下复用 Tarjan SCC，仅对包含本次变更文件的 import 环输出有界告警。 |
 | **Monorepo 跨包影响（`Cross-package impact`）** | 解析 `pnpm-workspace.yaml`、`package.json#workspaces`、`Cargo.toml`、`go.work` 与鸿蒙 `build-profile.json5` 边界，在 `Review Brief` 与 `Impact X-Ray` 中汇总跨包引用；严守 300–20000 字符预算，紧预算下优先裁 `commandLead`。 |
 
-- **发布说明与证据：** [v0.14.0 发布说明](RELEASE_NOTES_v0.14.0.zh-CN.md) · [v0.14.0 验收证据](RELEASE_EVIDENCE_v0.14.0.md) · [v0.14.0 工程方案](V0.14.0_PLAN.md) · [Review Brief 教程（v0.13.0）](docs/development/v0.13.0/DEMO.zh-CN.md)
+- **发布说明与证据：** [v0.14.0 发布说明](docs/archive/RELEASE_NOTES_v0.14.0.zh-CN.md) · [v0.14.0 验收证据](docs/archive/RELEASE_EVIDENCE_v0.14.0.md) · [v0.14.0 工程方案](docs/archive/V0.14.0_PLAN.md) · [Review Brief 教程（v0.13.0）](docs/development/v0.13.0/DEMO.zh-CN.md)
 
 <details>
 <summary>Review Brief 预算规则、截图来源与能力边界</summary>
@@ -139,7 +139,7 @@ node.exe scripts\fix-wsl-links.mjs C:\Users\you\.dsh\profiles\web   # dsh profil
 
 ![真实 DSH Desktop 中的 Impact X-Ray：变更的 normalize、调用者、测试与可点击的源码证据](assets/impact-xray-mvp.gif)
 
-[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.0](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
+[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.0](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
 
 让 Agent 调用 `code_change_context` 并传入 `{"repoRoot":"D:/absolute/path/to/repo","outputFormat":"xray"}`，展开工具结果，选择“放大查看”，再点击任意箭头：
 
@@ -155,7 +155,7 @@ node.exe scripts\fix-wsl-links.mjs C:\Users\you\.dsh\profiles\web   # dsh profil
 - **录制来源：** 录屏来自真实 DSH Desktop 0.2.1-rc.2 中的 `0.11.0-dev.0` MVP 操作，展示的是既有分析与源码证据；它不代表模型驱动 Agent 的耗时或成功率。详见[录制来源](assets/impact-xray-mvp-demo.md)。
 - **交互视图边界：** Impact X-Ray 是既有 `code_change_context` 分析及源码读取能力的交互展示，并未新增影响分析引擎。从 Git diff 或明确选定的文件/符号出发，查看调用者、导入依赖、影响路径和测试候选；点击关系可查看其来源及可用的文件行号和源码快照。请把候选视为线索：`name-only` 匹配可能不确定；测试线索不证明覆盖率或测试失败；关系属于静态证据，不保证运行时必然受影响。
 - **界面与箭头语义：** 界面跟随宿主语言，也可切换 English / 简体中文。调用图、导入图、测试线索、影响路径和缺口分别展示。深度/来源筛选和本地展开只操作本次有界快照，不会额外请求分析。箭头保留真实 caller → callee 或 importer → module 端点；测试惯例不会被补成函数调用边。整条路径保留最弱关系的来源等级。源码是请求时的快照，编辑后应重新运行。删除声明在可用时显示基线源码，不提供误导性的“打开当前文件”入口。
-- **展示上限：** 展示上限为 **32 节点、48 箭头、12 路径、测试/导入各 8 条**；每段源码最多 900 字符、metadata 最多 96,000 UTF-8 bytes。调用关系最多使用 24 个符号节点 / 32 条箭头，给模块线索留出预算。可选 X-Ray 文本最多 24,000 JS 字符；默认 canonical 文本和 `code_context` pack 保持不变。底层索引/引用分析先于展示投影执行，因此 UI 上限不代表大仓库分析的固定内存保证。实际测量和宿主兼容方法见 [MVP 报告](IMPACT_XRAY_MVP.md)。
+- **展示上限：** 展示上限为 **32 节点、48 箭头、12 路径、测试/导入各 8 条**；每段源码最多 900 字符、metadata 最多 96,000 UTF-8 bytes。调用关系最多使用 24 个符号节点 / 32 条箭头，给模块线索留出预算。可选 X-Ray 文本最多 24,000 JS 字符；默认 canonical 文本和 `code_context` pack 保持不变。底层索引/引用分析先于展示投影执行，因此 UI 上限不代表大仓库分析的固定内存保证。实际测量和宿主兼容方法见 [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md)。
 - **本地复现真实 Demo**（已有目录会拒绝覆盖）：
 
 ```sh
@@ -253,12 +253,12 @@ node scripts/impact-xray-demo.mjs D:/absolute/path/to/new-demo-repo
 
 ### v0.14.0 — Real-Repo Precision & Verification Leads
 
-- **发布说明与证据：** [v0.14.0 发布说明](RELEASE_NOTES_v0.14.0.zh-CN.md) · [v0.14.0 验收证据](RELEASE_EVIDENCE_v0.14.0.md) · [CHANGELOG](CHANGELOG.md)
+- **发布说明与证据：** [v0.14.0 发布说明](docs/archive/RELEASE_NOTES_v0.14.0.zh-CN.md) · [v0.14.0 验收证据](docs/archive/RELEASE_EVIDENCE_v0.14.0.md) · [CHANGELOG](CHANGELOG.md)
 - **验收范围：** 本次已通过本地 `pnpm typecheck`、36 个 Vitest 测试套件（`pnpm test`）、ESM/DTS/Client 生产构建（`pnpm build`）及干净 tarball 安装与 `ToolRuntime` 冒烟验收（`pnpm release:smoke`）。本次**未运行**新的 DSH Electron Desktop UI 实测或真实模型 Agent 实测。
 
 ### v0.13.0 — Review Brief
 
-- **发布链接：** [GitHub Release v0.13.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.13.0) · [npm v0.13.0](https://www.npmjs.com/package/dsh-code-index/v/0.13.0) · [发布说明](RELEASE_NOTES_v0.13.0.zh-CN.md)
+- **发布链接：** [GitHub Release v0.13.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.13.0) · [npm v0.13.0](https://www.npmjs.com/package/dsh-code-index/v/0.13.0) · [发布说明](docs/archive/RELEASE_NOTES_v0.13.0.zh-CN.md)
 - **截图说明：** [六张 v0.13.0 Desktop 截图](docs/assets/v0.13.0/README.md)展示实际 Host API 工具结果在 Desktop 中的回放，均标记为 **Host API replay / no model call**，不是模型 Agent 的 UI 交互截图。
 - **独立验证范围：** SDK、Desktop、Agent 与 DSH rc.3 的独立验证范围见[稳定版验收记录](docs/development/v0.13.0/STABLE_ACCEPTANCE.zh-CN.md)。
 
@@ -276,12 +276,12 @@ node scripts/impact-xray-demo.mjs D:/absolute/path/to/new-demo-repo
 
 ### v0.11.1 — Impact X-Ray 历史验证范围
 
-- Desktop 0.2.1-rc.2 完成完整 X-Ray UI 验证；Web/Host rc.3 完成全部八个工具及 X-Ray 验证（未运行模型驱动 Agent）；Desktop 0.2.0-rc.2 通过安装和 ToolRuntime 检查，未验证完整 X-Ray UI。宿主中的第一方包须使用同一已声明版本。见 [v0.11.1 验证与限制](RELEASE_EVIDENCE_v0.11.1.md)。
+- Desktop 0.2.1-rc.2 完成完整 X-Ray UI 验证；Web/Host rc.3 完成全部八个工具及 X-Ray 验证（未运行模型驱动 Agent）；Desktop 0.2.0-rc.2 通过安装和 ToolRuntime 检查，未验证完整 X-Ray UI。宿主中的第一方包须使用同一已声明版本。见 [v0.11.1 验证与限制](docs/archive/RELEASE_EVIDENCE_v0.11.1.md)。
 
 ### v0.10.0 — ArkTS 历史验证与 v0.9.1 Gitignore 修复
 
 - [v0.10.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.10.0) 引入的 ArkTS 功能在 v0.13.0 继续保留：v0.10.0 安装包曾通过 DSH Desktop 真实 Agent 验证及 Node 22/24 发布检查，这是历史验证，并非本次重新运行 v0.12.0/v0.13.0 ArkTS 验收；部分解析或解析失败会提供有限诊断。
-- 见[发布证据](RELEASE_EVIDENCE_v0.10.0.md)、[ArkTS PoC](ARKTS_POC_v0.10.0.md) 和[双语公告](assets/v0.10.0-announcement.md)。v0.9.1 的 Gitignore 目录白名单修复继续保留。
+- 见[发布证据](docs/archive/RELEASE_EVIDENCE_v0.10.0.md)、[ArkTS PoC](docs/archive/ARKTS_POC_v0.10.0.md) 和[双语公告](assets/v0.10.0-announcement.md)。v0.9.1 的 Gitignore 目录白名单修复继续保留。
 
 </details>
 

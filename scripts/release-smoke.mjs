@@ -266,6 +266,32 @@ try {
     'fn caller() { let value = PublicOne { field: public_function(1) }; }',
   ].join('\n'))
 
+  // Multi-project isolation: A -> B -> A session switching, external add/delete freshness, and change context.
+  const isoRepoA = path.join(smokeDir, 'iso-a')
+  const isoRepoB = path.join(smokeDir, 'iso-b')
+  for (const dir of [isoRepoA, isoRepoB]) mkdirSync(path.join(dir, '.git'), { recursive: true })
+  mkdirSync(path.join(isoRepoA, 'src'), { recursive: true })
+  mkdirSync(path.join(isoRepoB, 'src'), { recursive: true })
+  writeFileSync(path.join(isoRepoA, 'src/alpha.ts'), 'export function ISO_ALPHA_ONLY() { return 101 }\n')
+  writeFileSync(path.join(isoRepoB, 'src/beta.ts'), 'export function ISO_BETA_ONLY() { return 202 }\n')
+  const invokeAt = (cwd, name, args) => tools.get(name).execute(args, { agent: { session: { header: { cwd } } } })
+  assert.equal((await invokeAt(isoRepoA, 'code_search', { query: 'ISO_ALPHA_ONLY' }))[0]?.file, 'src/alpha.ts')
+  assert.deepEqual(await invokeAt(isoRepoA, 'code_search', { query: 'ISO_BETA_ONLY' }), [])
+  assert.equal((await invokeAt(isoRepoB, 'code_search', { query: 'ISO_BETA_ONLY' }))[0]?.file, 'src/beta.ts')
+  assert.deepEqual(await invokeAt(isoRepoB, 'code_search', { query: 'ISO_ALPHA_ONLY' }), [])
+  const isoFreshB = path.join(isoRepoB, 'src/fresh.ts')
+  writeFileSync(isoFreshB, 'export function ISO_BETA_FRESH() { return 303 }\n')
+  assert.equal((await invokeAt(isoRepoB, 'code_search', { query: 'ISO_BETA_FRESH' }))[0]?.name, 'ISO_BETA_FRESH')
+  rmSync(isoFreshB)
+  assert.deepEqual(await invokeAt(isoRepoB, 'code_search', { query: 'ISO_BETA_FRESH' }), [])
+  const isoChangeB = await invokeAt(isoRepoB, 'code_change_context', { files: ['src/beta.ts'] })
+  assert.match(isoChangeB, /ISO_BETA_ONLY/)
+  assert.doesNotMatch(isoChangeB, /ISO_ALPHA_ONLY/)
+  const isoContextA = await invokeAt(isoRepoA, 'code_context', { task: 'Explain ISO_ALPHA_ONLY' })
+  assert.match(isoContextA, /ISO_ALPHA_ONLY/)
+  assert.doesNotMatch(isoContextA, /ISO_BETA_ONLY/)
+  assert.deepEqual(await invokeAt(isoRepoA, 'code_search', { query: 'ISO_BETA_ONLY' }), [])
+
   for (const dispose of disposers.reverse()) dispose()
 
   const compactRegistered = []
@@ -378,6 +404,81 @@ try {
       assert.match(JSON.stringify(result.content), /PublicOne/)
       if (outputFormat === 'pack') assert.ok(result.value.items.some(item => item.name === 'PublicOne' && item.code?.includes('pub struct PublicOne')))
     }
+
+    // v0.14.0 installed runtime smoke: path alias, barrel re-export, commandLead, cycle-warning, cross-package impact.
+    const v14Root = path.join(smokeDir, 'v14-mono')
+    for (const dir of ['packages/core/src', 'apps/web/src', 'apps/web/tests']) {
+      mkdirSync(path.join(v14Root, dir), { recursive: true })
+    }
+    writeFileSync(path.join(v14Root, 'pnpm-workspace.yaml'), "packages:\n  - 'packages/*'\n  - 'apps/*'\n")
+    writeFileSync(path.join(v14Root, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+    writeFileSync(path.join(v14Root, 'package.json'), JSON.stringify({
+      name: 'v14-smoke-mono',
+      private: true,
+      scripts: { test: 'vitest run' },
+      devDependencies: { vitest: '^4.0.0' },
+    }))
+    writeFileSync(path.join(v14Root, 'tsconfig.json'), [
+      '{',
+      '  // JSONC path alias for installed smoke',
+      '  "compilerOptions": {',
+      '    "baseUrl": ".",',
+      '    "paths": { "@core/*": ["packages/core/src/*"] }',
+      '  }',
+      '}',
+    ].join('\n'))
+    writeFileSync(path.join(v14Root, 'packages/core/package.json'), JSON.stringify({ name: '@smoke/core' }))
+    writeFileSync(path.join(v14Root, 'apps/web/package.json'), JSON.stringify({ name: '@smoke/web' }))
+    writeFileSync(path.join(v14Root, 'packages/core/src/a.ts'), "import { helperB } from './b'\nexport function coreApi(x: number) { return helperB(x) + 1 }\n")
+    writeFileSync(path.join(v14Root, 'packages/core/src/b.ts'), "import { coreApi } from './a'\nexport function helperB(x: number) { return x > 0 ? coreApi(0) : 1 }\n")
+    writeFileSync(path.join(v14Root, 'packages/core/src/index.ts'), "export { coreApi as renamedCoreApi } from './a'\n")
+    writeFileSync(path.join(v14Root, 'apps/web/src/page.ts'), "import { renamedCoreApi } from '@core/index'\nexport function mountPage(x: number) { return renamedCoreApi(x) }\n")
+    writeFileSync(path.join(v14Root, 'apps/web/tests/page.spec.ts'), "import { mountPage } from '../src/page'\nexport function testMount() { return mountPage(2) }\n")
+    const gitV14 = (...args) => execFileSync('git', args, { cwd: v14Root, encoding: 'utf8', windowsHide: true, stdio: 'pipe' })
+    gitV14('init', '-q')
+    gitV14('add', '.')
+    gitV14('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', 'commit', '-qm', 'base')
+    writeFileSync(path.join(v14Root, 'packages/core/src/a.ts'), "import { helperB } from './b'\nexport function coreApi(x: number) { return helperB(x) + 10 }\n")
+
+    const v14Refs = await nativeInvoke('code_refs', { symbol: 'coreApi', repoRoot: v14Root })
+    assert.match(v14Refs.value, /apps\/web\/src\/page\.ts/)
+    assert.match(v14Refs.value, /tsconfig-path\+reexport\(1\)/)
+
+    const v14Review5k = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'review', budgetChars: 5000 })
+    assert.equal(v14Review5k.value.brief.status, 'bounded')
+    assert.equal(v14Review5k.value.brief.verification, 'not-run')
+    assert.ok(JSON.stringify(v14Review5k.value).length <= 5000)
+
+    const v14Review = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'review', budgetChars: 8000 })
+    assert.equal(v14Review.value.brief.status, 'bounded')
+    assert.equal(v14Review.value.brief.verification, 'not-run')
+    assert.ok(JSON.stringify(v14Review.value).length <= 8000)
+    assert.ok(
+      v14Review.value.brief.relations.some(
+        r => r.kind === 'call' && r.name === 'mountPage' && r.resolution === 'exact' && r.via?.via === 'tsconfig-path+reexport(1)',
+      ),
+      'Review Brief must preserve exact aliased barrel caller with via provenance',
+    )
+    assert.ok(
+      v14Review.value.brief.tests.some(
+        t => t.file === 'apps/web/tests/page.spec.ts' && /^pnpm vitest run apps\/web\/tests\/page\.spec\.ts$/.test(t.commandLead ?? ''),
+      ),
+      'Review Brief must derive minimal Vitest commandLead without executing tests',
+    )
+    assert.ok(
+      v14Review.value.brief.warnings.some(w => w.includes('cycle-warning:') && w.includes('packages/core/src/a.ts') && w.includes('packages/core/src/b.ts')),
+      'Review Brief must surface change-scoped cycle-warning',
+    )
+    assert.ok(
+      v14Review.value.brief.crossPackageImpact?.some(row => row.fromPackage === '@smoke/core' && row.toPackage === '@smoke/web'),
+      'Review Brief must summarize cross-package impact',
+    )
+    const v14Xray = await nativeInvoke('code_change_context', { repoRoot: v14Root, outputFormat: 'xray' })
+    assert.ok(
+      v14Xray.meta.crossPackageImpact?.some(row => row.fromPackage === '@smoke/core' && row.toPackage === '@smoke/web'),
+      'Impact X-Ray must summarize cross-package impact',
+    )
+    console.log('v0.14.0 installed runtime: alias, barrel re-export, commandLead, cycle-warning and cross-package impact passed')
   } finally {
     for (const dispose of nativeDisposers.reverse()) dispose()
     await nativeContext.fiber.dispose()

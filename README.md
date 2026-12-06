@@ -117,7 +117,7 @@ Call `code_change_context` with `outputFormat: "review"` to get a bounded `{ tex
 | **Change-Scoped `cycle-warning`** | Reuses Tarjan SCC over the alias-aware module graph in `review` mode to warn only on import cycles touching changed files. |
 | **Monorepo `Cross-package impact`** | Maps `pnpm-workspace.yaml`, `package.json#workspaces`, `Cargo.toml`, `go.work`, and HarmonyOS `build-profile.json5` boundaries in `Review Brief` and `Impact X-Ray`, preserving the 300–20000 JS-char hard budget (`commandLead` trims first when tight). |
 
-- **Notes & Evidence:** [v0.14.0 Release Notes](RELEASE_NOTES_v0.14.0.md) · [v0.14.0 Release Evidence](RELEASE_EVIDENCE_v0.14.0.md) · [v0.14.0 Engineering Plan](V0.14.0_PLAN.md) · [Review Brief Walkthrough (v0.13.0)](docs/development/v0.13.0/DEMO.en.md)
+- **Notes & Evidence:** [v0.14.0 Release Notes](docs/archive/RELEASE_NOTES_v0.14.0.md) · [v0.14.0 Release Evidence](docs/archive/RELEASE_EVIDENCE_v0.14.0.md) · [v0.14.0 Engineering Plan](docs/archive/V0.14.0_PLAN.md) · [Review Brief Walkthrough (v0.13.0)](docs/development/v0.13.0/DEMO.en.md)
 
 <details>
 <summary>Review Brief budget, capture provenance & scope boundaries</summary>
@@ -139,7 +139,7 @@ A change to `normalize()` → inspect callers and a test lead → click a relati
 
 ![Impact X-Ray in actual DSH Desktop: changed normalize function, callers, tests and clickable source evidence](assets/impact-xray-mvp.gif)
 
-[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](IMPACT_XRAY_MVP.md) · [Install v0.14.0 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [Project](https://github.com/lemonxiny55/dsh-code-index)
+[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](docs/archive/IMPACT_XRAY_MVP.md) · [Install v0.14.0 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.0) · [Project](https://github.com/lemonxiny55/dsh-code-index)
 
 Ask the Agent to call `code_change_context` with `{"repoRoot":"/absolute/path/to/repo","outputFormat":"xray"}`, expand the tool result, choose **Expand view**, and click any arrow:
 
@@ -155,7 +155,7 @@ Ask the Agent to call `code_change_context` with `{"repoRoot":"/absolute/path/to
 - **Recording provenance:** The recording is an actual DSH Desktop interaction with the `0.11.0-dev.0` MVP in Desktop 0.2.1-rc.2. It shows existing analysis and source evidence; it is not a model-driven Agent latency or success claim. See [recording provenance](assets/impact-xray-mvp-demo.md).
 - **Interactive view scope:** Impact X-Ray is an interactive view of the existing `code_change_context` analysis and source reader; it does not add an impact-analysis engine. Start from a Git diff or an explicitly selected file/symbol; inspect callers, import dependents, paths, and candidate tests. Click a relationship to inspect its provenance and available source snapshot at a file and line. Treat candidates as leads: `name-only` matches can be uncertain, and a test lead does not prove coverage or failure. Relationships are static evidence, not guaranteed runtime impact.
 - **UI behavior & arrow semantics:** The UI follows the host language and also offers English / 简体中文. Call graph, import graph, test leads, impact paths, and gaps each have their own tab. Depth/confidence filters and local expansion only reveal the bounded snapshot; they do not fetch more analysis. Arrows retain actual caller → callee or importer → module endpoints. Test conventions never become invented function-call arrows. Whole-path confidence retains the weakest relation. Saved source is a snapshot; rerun after edits. Deleted declarations use baseline source when available and do not offer a misleading current-file preview.
-- **Presentation caps:** The presentation caps at **32 nodes, 48 arrows, 12 paths, 8 test/import leads each**, 900 characters per source window, and 96,000 UTF-8 bytes of metadata. Call relationships reserve at most 24 symbol nodes / 32 arrows. Optional X-Ray text caps at 24,000 JS characters; the default canonical text and `code_context` packs remain unchanged. The existing index/reference analysis runs before projection, so these UI caps are not a constant-memory guarantee for large repositories. See measured costs and host compatibility methods in the [MVP report](IMPACT_XRAY_MVP.md).
+- **Presentation caps:** The presentation caps at **32 nodes, 48 arrows, 12 paths, 8 test/import leads each**, 900 characters per source window, and 96,000 UTF-8 bytes of metadata. Call relationships reserve at most 24 symbol nodes / 32 arrows. Optional X-Ray text caps at 24,000 JS characters; the default canonical text and `code_context` packs remain unchanged. The existing index/reference analysis runs before projection, so these UI caps are not a constant-memory guarantee for large repositories. See measured costs and host compatibility methods in the [MVP report](docs/archive/IMPACT_XRAY_MVP.md).
 - **Reproduce the real demo locally** (refuses to overwrite an existing directory):
 
 ```sh
@@ -253,12 +253,12 @@ Each Git worktree gets its own on-disk index and change state (up to 4 contexts 
 
 ### v0.14.0 — Real-Repo Precision & Verification Leads
 
-- **Release:** [v0.14.0 Release Notes](RELEASE_NOTES_v0.14.0.md) · [v0.14.0 Release Evidence](RELEASE_EVIDENCE_v0.14.0.md) · [CHANGELOG](CHANGELOG.md)
+- **Release:** [v0.14.0 Release Notes](docs/archive/RELEASE_NOTES_v0.14.0.md) · [v0.14.0 Release Evidence](docs/archive/RELEASE_EVIDENCE_v0.14.0.md) · [CHANGELOG](CHANGELOG.md)
 - **Verification scope:** Verified locally via `pnpm typecheck`, 36 Vitest suites (`pnpm test`), production ESM/DTS/client builds (`pnpm build`), and clean tarball installation + `ToolRuntime` smoke (`pnpm release:smoke`). No new Desktop Electron UI run or model-driven Agent run is claimed for `v0.14.0`.
 
 ### v0.13.0 — Review Brief
 
-- **Release:** [GitHub Release v0.13.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.13.0) · [npm v0.13.0](https://www.npmjs.com/package/dsh-code-index/v/0.13.0) · [Release Notes](RELEASE_NOTES_v0.13.0.md)
+- **Release:** [GitHub Release v0.13.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.13.0) · [npm v0.13.0](https://www.npmjs.com/package/dsh-code-index/v/0.13.0) · [Release Notes](docs/archive/RELEASE_NOTES_v0.13.0.md)
 - **Desktop captures:** The [six v0.13.0 Desktop captures](docs/assets/v0.13.0/README.md) display real Host API results replayed in Desktop; they are labeled **Host API replay / no model call**, not real Agent UI interactions.
 - **Acceptance scope:** See the [stable acceptance record](docs/development/v0.13.0/STABLE_ACCEPTANCE.zh-CN.md) for the separately scoped SDK, Desktop, Agent, and DSH rc.3 checks.
 
@@ -276,12 +276,12 @@ Each Git worktree gets its own on-disk index and change state (up to 4 contexts 
 
 ### v0.11.1 — Impact X-Ray Verification
 
-- **Historical verification scope:** Full X-Ray UI verified in Desktop 0.2.1-rc.2; Web/Host rc.3 verified for all eight tools and X-Ray (no model-driven Agent run). Desktop 0.2.0-rc.2 passed installation and ToolRuntime checks, not full X-Ray UI. Keep each host's first-party packages on the same declared version. See [v0.11.1 evidence and limits](RELEASE_EVIDENCE_v0.11.1.md).
+- **Historical verification scope:** Full X-Ray UI verified in Desktop 0.2.1-rc.2; Web/Host rc.3 verified for all eight tools and X-Ray (no model-driven Agent run). Desktop 0.2.0-rc.2 passed installation and ToolRuntime checks, not full X-Ray UI. Keep each host's first-party packages on the same declared version. See [v0.11.1 evidence and limits](docs/archive/RELEASE_EVIDENCE_v0.11.1.md).
 
 ### v0.10.0 — ArkTS Historical Checks & v0.9.1 Gitignore Fix
 
 - Introduced in [v0.10.0](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.10.0) and retained in v0.13.0: the v0.10.0 installed package passed real DSH Desktop Agent verification and Node 22/24 release checks; those are historical checks, not a new v0.12.0/v0.13.0 ArkTS acceptance run. Partial or failed parses report bounded diagnostics.
-- See [release evidence](RELEASE_EVIDENCE_v0.10.0.md), [ArkTS PoC](ARKTS_POC_v0.10.0.md), and [the bilingual announcement](assets/v0.10.0-announcement.md). The v0.9.1 Gitignore directory whitelist fix remains included.
+- See [release evidence](docs/archive/RELEASE_EVIDENCE_v0.10.0.md), [ArkTS PoC](docs/archive/ARKTS_POC_v0.10.0.md), and [the bilingual announcement](assets/v0.10.0-announcement.md). The v0.9.1 Gitignore directory whitelist fix remains included.
 
 </details>
 

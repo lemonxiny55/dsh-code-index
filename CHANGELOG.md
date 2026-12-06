@@ -2,12 +2,12 @@
 
 All notable changes to dsh-code-index are documented here.
 
-## 0.14.1 — DSH 0.2.x & 0.2.3-alpha.2 Compatibility (prepared for release)
+## 0.14.1 — DSH 0.2.x & 0.2.3-alpha.2 Compatibility
 
 - **Broaden DSH `0.2.x` & Cordis `4.x` Peer Ranges:** Expand `@deepseek-ai/dsh-tools` `peerDependencies` to `>=0.2.0-rc.2 <0.3.0 || >=0.2.1-0 <0.3.0 || >=0.2.2-0 <0.3.0 || >=0.2.3-0 <0.3.0 || >=0.2.4-0 <0.3.0 || >=0.2.5-0 <0.3.0` and optional `@deepseek-ai/cordis` `peerDependencies` to `>=4.0.1 <5.0.0 || >=4.0.5-0 <5.0.0 || >=4.1.0-0 <5.0.0 || >=4.2.0-0 <5.0.0 || >=4.3.0-0 <5.0.0 || >=4.4.0-0 <5.0.0 || >=4.5.0-0 <5.0.0`, enabling normal npm/pnpm peer resolution with DSH `0.2.3-alpha.2` (`@deepseek-ai/cordis@4.2.0-alpha.1`) without `--force` or `--legacy-peer-deps` while keeping `<0.3.0` / `<5.0.0` upper bounds.
 - **Scope & Compatibility Distinction:** No indexing, call-graph, Review Brief, or cache schema v5 behavior changed from `0.14.0`. Declared `0.2.x` peer compatibility is separated from exact runtime-verified host versions (`0.2.1-rc.3` and `0.2.3-alpha.2` SDK/runtime checks; unverified future `0.2.4`/`0.2.5` releases are permitted to resolve, not pre-certified).
 
-## 0.14.0 — Real-Repo Precision & Verification Leads (prepared for release)
+## 0.14.0 — Real-Repo Precision & Verification Leads
 
 - **Path Alias & Local Package Resolution:** Lightly parse repository-local `tsconfig.json` / `jsconfig.json` (JSONC comments and trailing commas, `extends`, `baseUrl`, `paths`), local relative `package.json#exports`, and HarmonyOS `oh-package.json5` local relative dependencies (`Index.ets` default entry), skipping `node_modules` / `oh_modules` and `@ohos.*` / `@kit.*` SDK namespaces. Multi-target wildcard aliases never guess: they downgrade strictly to `import-scoped` and emit `ambiguous-alias` in `gaps`.
 - **Bounded Barrel Re-export Traversal:** Traverse `export { ... } from` and `export * from` chains across `code_refs`, `code_change_context`, and `Review Brief` with `maxReexportDepth = 3` and cycle-safe `visited` guards. Named chains with a single target retain `exact` + deterministic `via` notes (e.g. `tsconfig-path+reexport(2)`); `export *` stays `import-scoped`.
@@ -16,14 +16,14 @@ All notable changes to dsh-code-index are documented here.
 - **Monorepo Cross-Package Impact:** Parse `pnpm-workspace.yaml`, `package.json#workspaces`, `Cargo.toml`, `go.work`, and HarmonyOS `build-profile.json5` into `dirPrefix -> packageName` boundaries; summarize `Cross-package impact` in `Review Brief` and `Impact X-Ray` (client validation updated).
 - **Cache Schema v5 & Hard Budget Priority:** Bump `REPO_INDEX_SCHEMA_VERSION` to `5` to rebuild legacy caches automatically (still persisting zero source text), track resolution/workspace config mtimes for incremental invalidation and chokidar live refresh, and trim optional `commandLead` / secondary summaries first under tight `300–20000` JS-char budgets without slicing source lines. Retain existing DSH peer dependency ranges.
 
-## 0.13.0 — Review-Ready Context (prepared for release)
+## 0.13.0 — Review-Ready Context
 
 - Expose exact symbol IDs in model-facing `code_symbols` results; clarify static caller direction, candidate-test and character-budget boundaries in the tool contract.
 - Add opt-in `code_change_context(outputFormat: "review")`, returning a versioned Review Brief with source excerpts, static callers/import dependents, candidate tests, repository observations and explicit evidence omissions.
 - Bound the complete `{text, brief}` JSON envelope to 5000 characters by default (300–20000). Reserve a relation and candidate test before filling source excerpts; preserve whole source lines and baseline-side deletion evidence.
 - Keep default text, X-Ray and original Context Pack behavior. Tests remain not-run; HEAD/dirty metadata is a non-atomic observation, not a safe AgentTeam handoff token. No automatic AgentTeam integration is included.
 
-## 0.12.0 — Reliable Context & Evidence (prepared, not published)
+## 0.12.0 — Reliable Context & Evidence
 
 - Fix normal npm prerelease peer resolution for the verified DSH 0.2.1 and 0.2.2 RC groups; installation no longer needs --force. Keep the existing stable-version range and DSH runtime behavior.
 - Complete bounded real-Agent rechecks for change impact/candidate tests and zero static callers; retain earlier token, Host permission and transport failures in the evidence history.
@@ -43,7 +43,7 @@ All notable changes to dsh-code-index are documented here.
 
 - Add the verified exact `@deepseek-ai/dsh-tools@0.2.1-rc.3` host group; retain `0.2.0-rc.2` and `0.2.1-rc.2` support without exemptions or an open-ended range.
 - Verify all eight tools and Impact X-Ray in a real DSH rc.3 Web/Host environment. Keep server/client behavior, runtime dependencies and the development API baseline unchanged.
-- Make rc.3 the default installed-package smoke target and include `code_health` in native runtime dispatch coverage. See `RELEASE_EVIDENCE_v0.11.1.md` for methods and limits.
+- Make rc.3 the default installed-package smoke target and include `code_health` in native runtime dispatch coverage. See `docs/archive/RELEASE_EVIDENCE_v0.11.1.md` for methods and limits.
 
 ## 0.11.0 — Impact X-Ray
 
@@ -57,18 +57,18 @@ All notable changes to dsh-code-index are documented here.
 - Add opt-in `code_change_context` `outputFormat: "xray"`: project existing analysis into a bounded, persisted evidence card. Preserve default canonical text, Context Packs and all provenance semantics.
 - Add English / 简体中文 Desktop UI, expanded graph/evidence view, actual call/import arrows, candidate tests, whole-path provenance, depth/confidence filters, selection history, local expansion and native current-file preview.
 - Expose unmapped line ranges, source gaps, analysis versus presentation clipping and saved-snapshot caveats. Keep PoC v1 replay readable; validate untrusted metadata and render source as text.
-- Cap graph/metadata/source size without new runtime dependencies. Add real Git fixtures, installed ToolRuntime coverage, measured observations and genuine Desktop demo material. See `IMPACT_XRAY_MVP.md` for verification methods and remaining limits. No release or RC approval is implied.
+- Cap graph/metadata/source size without new runtime dependencies. Add real Git fixtures, installed ToolRuntime coverage, measured observations and genuine Desktop demo material. See `docs/archive/IMPACT_XRAY_MVP.md` for verification methods and remaining limits. No release or RC approval is implied.
 
 ## 0.10.2 — Rust declaration signatures
 
 - **fix(rust):** render struct/enum/trait signatures from their declared `name` field, rather than a leading visibility node. Correct `pub`, restricted visibility and ordinary declarations across symbol search, repo maps, context and reference definition labels. Names and stable IDs were already correct; no new reference edges are inferred.
 - **fix(cache):** advance cache generation to 4 and reject old extraction on both disk and direct incremental-build paths, rebuilding unchanged source once.
-- Preserve normalized `exported` semantics, tool contracts, the two exact supported DSH host groups, all nine languages and ArkTS resources. Add Rust regression and installed-runtime smoke coverage. See `RELEASE_EVIDENCE_v0.10.2.md` and bilingual `RELEASE_NOTES_v0.10.2.md`.
+- Preserve normalized `exported` semantics, tool contracts, the two exact supported DSH host groups, all nine languages and ArkTS resources. Add Rust regression and installed-runtime smoke coverage. See `docs/archive/RELEASE_EVIDENCE_v0.10.2.md` and bilingual `docs/archive/RELEASE_NOTES_v0.10.2.md`.
 
 ## 0.10.1 — DSH Desktop compatibility fix (2026-10-18)
 
 - **fix(compat):** enumerate DSH/dsh-tools `0.2.0-rc.2 || 0.2.1-rc.2` so Desktop `0.2.1-rc.2` can activate the plugin without a version exemption. Keep the old development API baseline; no new feature or parser/resource change.
-- **chore(release):** allow installation smoke to select either supported RC group against one archive; document installation and bilingual compatibility evidence. Published as npm `latest` with tag `v0.10.1`; post-merge main Node 22/24 CI and exact registry-archive verification passed. See `RELEASE_EVIDENCE_v0.10.1.md`.
+- **chore(release):** allow installation smoke to select either supported RC group against one archive; document installation and bilingual compatibility evidence. Published as npm `latest` with tag `v0.10.1`; post-merge main Node 22/24 CI and exact registry-archive verification passed. See `docs/archive/RELEASE_EVIDENCE_v0.10.1.md`.
 
 ## 0.10.0 — ArkTS & Reliable Code Context (2026-10-13)
 
@@ -85,7 +85,7 @@ All notable changes to dsh-code-index are documented here.
 - Add 15 ArkTS regression tests and pinned official sources (seven Browser files,
   all 15 `@Local` documentation snippets). Node 22.23.3 and 24.19.0 each pass
   235 tests, typecheck, server/client builds and real package-consumer smoke.
-  See `RELEASE_EVIDENCE_v0.10.0.md` for actual methods and Desktop results.
+  See `docs/archive/RELEASE_EVIDENCE_v0.10.0.md` for actual methods and Desktop results.
 - Published as npm `latest` with tag `v0.10.0` and a bilingual
   [GitHub Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.10.0).
   The registry archive matches the verified stable candidate byte-for-byte;
@@ -95,7 +95,7 @@ All notable changes to dsh-code-index are documented here.
 
 - Fix Gitignore directory whitelist rules (`!dir/`) silently excluding source trees: directory probes now retain their trailing slash in both the scanner and watcher. Thanks to @bbskye5008 for the detailed report and reproduction in [Issue #2](https://github.com/lemonxiny55/dsh-code-index/issues/2).
 - Apply nested `.gitignore` precedence consistently, while preserving Git's rule that files inside an ignored parent directory cannot be re-included. Add regressions for source/context retrieval, affected tests, and external add/change/delete freshness.
-- Verified on Node 22/24 and with a real DSH Desktop Agent using the packaged candidate. See `RELEASE_EVIDENCE_v0.9.1.md` for methods, results and publication status.
+- Verified on Node 22/24 and with a real DSH Desktop Agent using the packaged candidate. See `docs/archive/RELEASE_EVIDENCE_v0.9.1.md` for methods, results and publication status.
 
 ## 0.9.0 — Edit-ready Context Packs (2026-10-05)
 
@@ -109,7 +109,7 @@ All notable changes to dsh-code-index are documented here.
 - Synced English/Chinese product docs and added a reproducible 30-second recording of real local tool calls. Web Context Card is deferred; Card replay/navigation remain unverified. No Card screenshot or benchmark claim is made.
 - Final DSH Desktop `0.2.0-rc.2` real Agent verification passed: default text and explicit pack calls, bounded source/reasons/provenance, related tests, change classification and external freshness. The npm package was published manually on 2026-10-05.
 
-See `RELEASE_EVIDENCE_v0.9.0.md` for verified checks and release boundaries.
+See `docs/archive/RELEASE_EVIDENCE_v0.9.0.md` for verified checks and release boundaries.
 
 ## 0.8.0 — 2026-09-23
 
