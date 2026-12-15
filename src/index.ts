@@ -16,6 +16,7 @@ interface MinimalContext {
   effect(fn: () => Disposer): void
   tools: { register(t: unknown): () => void }
   get?(name: string): unknown
+  dshHomePath?: unknown
   inject?(deps: string[], run: (ctx: MinimalContext) => void): unknown
   on?(event: string, listener: () => void): () => void
   fiber?: unknown
@@ -28,9 +29,14 @@ interface MinimalContext {
   }
 }
 
+interface PromptSessionContext {
+  id?: string
+  header?: { id?: string; cwd?: string }
+}
+
 interface PromptContext {
-  agent?: { session?: { header?: { cwd?: string } } }
-  session?: { header?: { cwd?: string } }
+  agent?: { session?: PromptSessionContext }
+  session?: PromptSessionContext
 }
 
 export const name = 'dsh-code-index'
@@ -41,7 +47,38 @@ export { parseJsoncOrJson5, loadResolutionConfig, resolveAliasImport, isResoluti
 export type { AliasMatchResult, AliasVia } from './alias.js'
 export { extractSymbols, extractAll, languageForFile, parseFileToSymbols } from './extract.js'
 export { scanRepo, scanRepoWithConfigs, DEFAULT_EXCLUDED_DIRS, SUPPORTED_EXTS } from './scan.js'
-export { loadIndex, saveIndex, defaultCachePath, CACHE_DIR_NAME } from './store.js'
+export {
+  loadIndex,
+  saveIndex,
+  defaultCachePath,
+  repoCacheDir,
+  repoCachePath,
+  resolveDefaultDataDir,
+  resolveCacheLocation,
+  loadCacheRegistry,
+  saveCacheRegistry,
+  recordCacheAccess,
+  pruneCacheRegistry,
+  readGitWorktreeMetadata,
+  CACHE_DIR_NAME,
+  DATA_DIR_SUBPATH,
+  INDEXES_DIR_NAME,
+  REGISTRY_FILE_NAME,
+  CACHE_REGISTRY_VERSION,
+} from './store.js'
+export type {
+  CacheStorageMode,
+  DshHomePathResolver,
+  CacheLocationOptions,
+  ResolvedCacheLocation,
+  GitWorktreeMetadata,
+  CacheSessionMetadata,
+  CacheRegistryEntry,
+  CacheRegistry,
+  RecordCacheAccessInput,
+  PruneCacheRegistryOptions,
+  PruneCacheRegistryResult,
+} from './store.js'
 export { REPO_INDEX_SCHEMA_VERSION, symbolCount } from './types.js'
 export { indexIntegrityWarnings } from './integrity.js'
 export type {
@@ -139,24 +176,45 @@ export { buildReviewBrief, renderReviewBrief, REVIEW_LIMITS } from './review-bri
 export type { ReviewBrief, ReviewBriefV1, OmittedReviewBrief, ReviewOutput, ReviewRepository, ReviewChange, ReviewRelation, ReviewCycleWarning } from './review-brief.js'
 export { Config } from './config.js'
 
-import { activateRepoContextManager, clearRepoContextManager, getIndex, invalidateIndexCache, tools } from './tools.js'
+import {
+  activateRepoContextManager,
+  clearHostDataDirResolver,
+  clearRepoContextManager,
+  getIndex,
+  invalidateIndexCache,
+  resolveConfiguredCacheLocation,
+  setHostDataDirResolver,
+  tools,
+} from './tools.js'
 import { findRepoRoot } from './buildIndex.js'
 import { rankRepoMap, renderRepoMap } from './repomap.js'
 import { symbolCount } from './types.js'
 import { applyConfig, getConfig, indexOptions, type PluginConfig } from './config.js'
 import { registerSettings } from './settings.js'
-import { RepoContextManager } from './repo-context.js'
-import { cacheKeyForRoot } from './store.js'
+import { RepoContextManager, type RepoSessionRef } from './repo-context.js'
+import { cacheKeyForRoot, type DshHomePathResolver } from './store.js'
 
 export const inject = ['tools', 'systemPrompt'] as const
+
+function hostHomePathResolver(ctx: MinimalContext): DshHomePathResolver {
+  return (...segments: string[]) => {
+    const service = ctx.get?.('dshHomePath') ?? ctx.dshHomePath
+    if (typeof service !== 'function') return ''
+    const resolved = (service as (...parts: string[]) => unknown)(...segments)
+    return typeof resolved === 'string' ? resolved : ''
+  }
+}
 
 export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
   applyConfig(pluginConfig)
   invalidateIndexCache()
   ctx.effect(() => {
     const disposers: Array<() => void> = []
+    const homePathResolver = hostHomePathResolver(ctx)
+    setHostDataDirResolver(homePathResolver)
     const repoContexts = new RepoContextManager({
       indexOptions,
+      resolveCacheLocation: resolveConfiguredCacheLocation,
       watch: getConfig().externalWatch,
       debounceMs: getConfig().watchDebounceMs,
     })
@@ -204,7 +262,7 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
       while (cachedMaps.size > 4) cachedMaps.delete(cachedMaps.keys().next().value!)
     }
 
-    async function warmMap(base: string): Promise<void> {
+    async function warmMap(base: string, session?: RepoSessionRef): Promise<void> {
       const now = Date.now()
       const cfg = getConfig()
       const key = cacheKeyForRoot(base)
@@ -214,7 +272,7 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
           saveMap(key, { root: '', at: now, text: '' })
           return
         }
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, session)
         const text = renderRepoMap(
           rankRepoMap(index, { topFiles: cfg.mapTopFiles }),
           { maxChars: cfg.mapMaxChars },
@@ -236,7 +294,10 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
         order: 60, // before tool guidance (100–199), after persona (0)
         text: (rawContext) => {
           const context = rawContext as PromptContext
-          const base = context.agent?.session?.header?.cwd ?? context.session?.header?.cwd ?? process.cwd()
+          const session = context.agent?.session ?? context.session
+          const base = session?.header?.cwd ?? process.cwd()
+          const rawId = session?.header?.id ?? session?.id
+          const sessionId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
           const key = cacheKeyForRoot(base)
           const now = Date.now()
           const cached = cachedMaps.get(key)
@@ -244,7 +305,7 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
             saveMap(key, cached)
             return cached.text
           }
-          void warmMap(base)
+          void warmMap(base, { sessionId, cwd: base })
           return cached?.text ?? ''
         },
       }))
@@ -260,6 +321,7 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
         }
       }
       clearRepoContextManager(repoContexts)
+      clearHostDataDirResolver(homePathResolver)
       void repoContexts.dispose()
       cachedMaps.clear()
       console.log('[dsh-code-index] plugin unloaded')

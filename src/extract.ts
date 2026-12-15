@@ -32,6 +32,7 @@ const require = createRequire(import.meta.url)
 export type LanguageId =
   | 'arkts'
   | 'typescript'
+  | 'tsx'
   | 'javascript'
   | 'python'
   | 'go'
@@ -45,6 +46,7 @@ const WASM_DIR = path.dirname(require.resolve('tree-sitter-wasms/out/tree-sitter
 const GRAMMAR_NAMES: Record<LanguageId, string> = {
   arkts: 'tree-sitter-arkts',
   typescript: 'tree-sitter-typescript',
+  tsx: 'tree-sitter-tsx',
   javascript: 'tree-sitter-javascript',
   python: 'tree-sitter-python',
   go: 'tree-sitter-go',
@@ -57,7 +59,7 @@ const GRAMMAR_NAMES: Record<LanguageId, string> = {
 const EXT_TO_LANG: Record<string, LanguageId> = {
   '.ets': 'arkts',
   '.ts': 'typescript',
-  '.tsx': 'typescript',
+  '.tsx': 'tsx',
   '.mts': 'typescript',
   '.cts': 'typescript',
   '.js': 'javascript',
@@ -95,6 +97,19 @@ type CaptureDef = { kind: SymbolKind; exported?: boolean }
 // (capture OUTSIDE the pattern: `(function_declaration) @function` — the
 // 0.20 query parser rejects a capture sitting directly after the node type
 // inside the parens). Names/signatures/export come from node fields.
+const TS_SYMBOL_QUERY = `
+    (function_declaration) @function
+    (generator_function_declaration) @function
+    (method_definition) @method
+    (class_declaration) @class
+    (interface_declaration) @interface
+    (type_alias_declaration) @type
+    (enum_declaration) @enum
+    (variable_declarator) @variable
+    (public_field_definition) @field
+    (abstract_class_declaration) @class
+  `
+
 const QUERIES: Record<LanguageId, string> = {
   arkts: `
     (struct_declaration) @class
@@ -109,18 +124,8 @@ const QUERIES: Record<LanguageId, string> = {
     (variable_declarator) @variable
     (public_field_definition) @field
   `,
-  typescript: `
-    (function_declaration) @function
-    (generator_function_declaration) @function
-    (method_definition) @method
-    (class_declaration) @class
-    (interface_declaration) @interface
-    (type_alias_declaration) @type
-    (enum_declaration) @enum
-    (variable_declarator) @variable
-    (public_field_definition) @field
-    (abstract_class_declaration) @class
-  `,
+  typescript: TS_SYMBOL_QUERY,
+  tsx: TS_SYMBOL_QUERY,
   // JS shares the same query surface; type-related patterns simply never match.
   javascript: `
     (function_declaration) @function
@@ -195,12 +200,15 @@ const CAPTURE_KINDS: Record<string, CaptureDef> = {
 // specifier is read from node fields in code (string quoting, dotted vs
 // relative vs URL-style syntax differ per grammar). CommonJS require() is out
 // of scope — the ES import surface covers the modern plugin ecosystem.
-const IMPORT_QUERIES: Record<LanguageId, string> = {
-  arkts: `(import_statement) @import (export_statement) @reexport`,
-  typescript: `
+const TS_IMPORT_QUERY = `
     (import_statement) @import
     (export_statement) @reexport
-  `,
+  `
+
+const IMPORT_QUERIES: Record<LanguageId, string> = {
+  arkts: `(import_statement) @import (export_statement) @reexport`,
+  typescript: TS_IMPORT_QUERY,
+  tsx: TS_IMPORT_QUERY,
   javascript: `
     (import_statement) @import
     (export_statement) @reexport
@@ -232,6 +240,12 @@ const IMPORT_QUERIES: Record<LanguageId, string> = {
 // the extractor can build a function-level call graph (see enclosingCallable).
 // Member/selector calls capture the property/field tail, which is what a
 // definition lookup matches; `new X()` is a construction call.
+const TS_CALL_QUERY = `
+    (call_expression function: (identifier) @call)
+    (call_expression function: (member_expression property: (property_identifier) @call))
+    (new_expression constructor: (identifier) @call)
+  `
+
 const CALL_QUERIES: Record<LanguageId, string> = {
   arkts: `
     (call_expression function: (identifier) @call)
@@ -239,11 +253,8 @@ const CALL_QUERIES: Record<LanguageId, string> = {
     (arkui_component_expression function: (identifier) @call)
     (new_expression constructor: (identifier) @call)
   `,
-  typescript: `
-    (call_expression function: (identifier) @call)
-    (call_expression function: (member_expression property: (property_identifier) @call))
-    (new_expression constructor: (identifier) @call)
-  `,
+  typescript: TS_CALL_QUERY,
+  tsx: TS_CALL_QUERY,
   javascript: `
     (call_expression function: (identifier) @call)
     (call_expression function: (member_expression property: (property_identifier) @call))
@@ -279,15 +290,18 @@ const CALL_QUERIES: Record<LanguageId, string> = {
 
 // Ancestor node types that own a call body, per language. Walking up from a
 // call site to the nearest one yields the function whose callees they are.
+const TS_CALLABLE_NODES = new Set([
+  'function_declaration',
+  'generator_function_declaration',
+  'method_definition',
+  'function_expression',
+  'arrow_function',
+])
+
 const CALLABLE_NODES: Record<LanguageId, Set<string>> = {
   arkts: new Set(['function_declaration', 'generator_function_declaration', 'method_definition', 'function_expression', 'arrow_function']),
-  typescript: new Set([
-    'function_declaration',
-    'generator_function_declaration',
-    'method_definition',
-    'function_expression',
-    'arrow_function',
-  ]),
+  typescript: TS_CALLABLE_NODES,
+  tsx: TS_CALLABLE_NODES,
   javascript: new Set([
     'function_declaration',
     'generator_function_declaration',

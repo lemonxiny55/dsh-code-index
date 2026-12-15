@@ -5,12 +5,23 @@ import chokidar, { type FSWatcher } from 'chokidar'
 import { isResolutionConfigPath } from './alias.js'
 import { buildIndexWithCache } from './buildIndex.js'
 import { DEFAULT_EXCLUDED_DIRS, isGitIgnoredPath, SUPPORTED_EXTS, type GitIgnoreMatcherCache } from './scan.js'
-import { cacheKeyForRoot } from './store.js'
+import {
+  cacheKeyForRoot,
+  recordCacheAccess,
+  resolveCacheLocation,
+  type ResolvedCacheLocation,
+} from './store.js'
 import type { IndexOptions, RepoIndex } from './types.js'
+
+export interface RepoSessionRef {
+  sessionId?: string
+  cwd?: string
+}
 
 export interface RepoContext {
   readonly root: string
   index: RepoIndex | null
+  lastCacheLocation: ResolvedCacheLocation | null
   lastRefreshAt: number
   readonly dirtyFiles: Set<string>
   readonly ignoreMatcherCache: GitIgnoreMatcherCache
@@ -24,6 +35,7 @@ export interface RepoContext {
 
 export interface RepoContextManagerOptions {
   indexOptions: () => IndexOptions
+  resolveCacheLocation?: (root: string) => ResolvedCacheLocation
   watch?: boolean
   debounceMs?: number
   maxContexts?: number
@@ -54,6 +66,7 @@ export class RepoContextManager {
   constructor(options: RepoContextManagerOptions) {
     this.options = {
       indexOptions: options.indexOptions,
+      resolveCacheLocation: options.resolveCacheLocation ?? ((repoRoot) => resolveCacheLocation(repoRoot)),
       watch: options.watch ?? true,
       debounceMs: Math.max(20, options.debounceMs ?? 120),
       maxContexts: Math.max(1, options.maxContexts ?? 4),
@@ -61,7 +74,7 @@ export class RepoContextManager {
     }
   }
 
-  async get(root: string, force = false): Promise<RepoIndex> {
+  async get(root: string, force = false, session?: RepoSessionRef): Promise<RepoIndex> {
     if (this.disposed) throw new Error('repo context manager is disposed')
     const canonical = await canonicalRepoRoot(root)
     const key = cacheKeyForRoot(canonical)
@@ -70,6 +83,7 @@ export class RepoContextManager {
       context = {
         root: canonical,
         index: null,
+        lastCacheLocation: null,
         lastRefreshAt: 0,
         dirtyFiles: new Set(),
         ignoreMatcherCache: new Map(),
@@ -88,13 +102,20 @@ export class RepoContextManager {
       this.contexts.set(key, context)
       context.lastUsedAt = Date.now()
     }
-    let index = await this.refresh(context, force)
+    let index = await this.refresh(context, force, false)
     // A filesystem event can arrive while the first refresh is in flight.
     // Drain its dirty set before returning so the requesting tool sees it.
     while (!context.disposed && context.dirtyFiles.size > 0) {
       if (context.refresh) await context.refresh
-      else index = await this.refresh(context)
+      else index = await this.refresh(context, false, false)
     }
+    const location = context.lastCacheLocation ?? this.options.resolveCacheLocation(context.root)
+    await recordCacheAccess(location, {
+      canonicalRoot: context.root,
+      index,
+      sessionId: session?.sessionId,
+      cwd: session?.cwd,
+    }).catch(() => null)
     return index
   }
 
@@ -127,19 +148,28 @@ export class RepoContextManager {
     }
   }
 
-  private async refresh(context: RepoContext, force = false): Promise<RepoIndex> {
+  private async refresh(
+    context: RepoContext,
+    force = false,
+    recordBackground = true,
+  ): Promise<RepoIndex> {
     if (context.refresh) {
       const index = await context.refresh
-      return force ? this.refresh(context, true) : index
+      return force ? this.refresh(context, true, recordBackground) : index
     }
     const generation = context.generation
     const dirty = force ? new Set(['*']) : new Set(context.dirtyFiles)
     context.dirtyFiles.clear()
-    const promise = buildIndexWithCache(context.root, this.options.indexOptions(), undefined, dirty)
+    const location = this.options.resolveCacheLocation(context.root)
+    const promise = buildIndexWithCache(context.root, this.options.indexOptions(), location.indexesDir, dirty)
       .then((index) => {
         if (!context.disposed && context.generation === generation) {
           context.index = index
+          context.lastCacheLocation = location
           context.lastRefreshAt = Date.now()
+          if (recordBackground && location.registryPath) {
+            void recordCacheAccess(location, { canonicalRoot: context.root, index }).catch(() => null)
+          }
           this.options.onRefresh?.(context.root, index)
         }
         return index

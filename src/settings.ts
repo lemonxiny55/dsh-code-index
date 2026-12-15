@@ -14,6 +14,8 @@ export const settingsSchema = Schema.object({
   toolSurface: Schema.string().default('full'),
   externalWatch: Schema.boolean().default(true),
   watchDebounceMs: Schema.number().default(120),
+  storageMode: Schema.string().default('dsh-data'),
+  cacheDir: Schema.string().default(''),
 })
 
 interface SettingsScopeLike<T> {

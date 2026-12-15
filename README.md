@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-code-index)](https://www.npmjs.com/package/dsh-code-index)
 [![CI](https://github.com/lemonxiny55/dsh-code-index/actions/workflows/ci.yml/badge.svg)](https://github.com/lemonxiny55/dsh-code-index/actions)
 
-English | [中文](README.zh.md) · [v0.14.2 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.2) · [npm v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [CHANGELOG](CHANGELOG.md)
+English | [中文](README.zh.md) · [v0.14.3 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.3) · [npm v0.14.3](https://www.npmjs.com/package/dsh-code-index/v/0.14.3) · [CHANGELOG](CHANGELOG.md)
 
 > **See the blast radius before your AI edits the code.**
 >
@@ -24,7 +24,7 @@ English | [中文](README.zh.md) · [v0.14.2 Release](https://github.com/lemonxi
 Requires **Node ≥ 22** (validated on Node 22/24) and a compatible DSH profile with matched first-party DSH packages:
 
 ```sh
-dsh plugin --profile desktop add dsh-code-index@0.14.2
+dsh plugin --profile desktop add dsh-code-index@0.14.3
 ```
 
 Restart DSH Desktop after installation, then try asking your Agent:
@@ -41,15 +41,15 @@ Or try `code_context` on an existing bug:
 ### Web profile
 
 ```sh
-npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.2
+npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.3
 npx @deepseek-ai/dsh@0.2.1-rc.2 web
 ```
 
-You can also install against a matching `0.2.0-rc.2` or `0.2.3-alpha.2` profile from npm or a local checkout:
+You can also install against a matching `0.2.0-rc.2`, `0.2.3-alpha.2`, or `0.3.0-rc.2` profile from npm or a local checkout:
 
 ```sh
 # from npm (prebuilt)
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.2
+npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.3
 
 # or from a directory containing this checkout
 npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add ./dsh-code-index
@@ -80,10 +80,10 @@ dsh plugin --profile web add .
 
 Requires `dsh` (any install path — npx, npm, or source) and Node ≥ 22.
 
-- **Declared `0.2.x` peer range (updated in v0.14.1):**
-  - `@deepseek-ai/dsh-tools`: `>=0.2.0-rc.2 <0.3.0 || >=0.2.1-0 <0.3.0 || >=0.2.2-0 <0.3.0 || >=0.2.3-0 <0.3.0 || >=0.2.4-0 <0.3.0 || >=0.2.5-0 <0.3.0`
+- **Declared `0.2.x` / `0.3.x` peer range (updated in v0.14.3):**
+  - `@deepseek-ai/dsh-tools`: `>=0.2.0-rc.2 <0.4.0 || >=0.2.1-0 <0.4.0 || >=0.2.2-0 <0.4.0 || >=0.2.3-0 <0.4.0 || >=0.2.4-0 <0.4.0 || >=0.2.5-0 <0.4.0 || >=0.3.0-0 <0.4.0 || >=0.3.1-0 <0.4.0 || >=0.3.2-0 <0.4.0`
   - `@deepseek-ai/cordis` *(optional)*: `>=4.0.1 <5.0.0 || >=4.0.5-0 <5.0.0 || >=4.1.0-0 <5.0.0 || >=4.2.0-0 <5.0.0 || >=4.3.0-0 <5.0.0 || >=4.4.0-0 <5.0.0 || >=4.5.0-0 <5.0.0`
-- **Declared compatibility vs. verified host versions:** The explicit prerelease-aware tuples fix normal npm/pnpm peer resolution across the `0.2.x` line (including DSH `0.2.3-alpha.2` with `cordis@4.2.0-alpha.1`) without `--force` or `--legacy-peer-deps` while enforcing `<0.3.0` / `<5.0.0`. Permitting a range to resolve is **not** a claim that unvalidated future `0.2.4`/`0.2.5` builds are tested; see the validation boundaries section below for exact tested host/SDK versions (`0.2.0-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.2-rc.1`, and `0.2.3-alpha.2`).
+- **Declared compatibility vs. verified host versions:** The explicit prerelease-aware tuples fix normal npm/pnpm peer resolution across `0.2.x` and `0.3.x` (including DSH `0.2.3-alpha.2` and `0.3.0-rc.2` with `cordis@4.2.0`) without `--force` or `--legacy-peer-deps` while enforcing `<0.4.0` / `<5.0.0`. Permitting a range to resolve is **not** a claim that unvalidated future `0.3.1`/`0.3.2` builds are tested; see the validation boundaries section below for exact tested host/SDK versions (`0.2.0-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.3`, `0.2.2-rc.1`, `0.2.3-alpha.2`, and `0.3.0-rc.2`).
 - Keep DSH/`dsh-tools` and other first-party packages on a matched version group. The plugin API remains a preview API.
 - **Compatibility history:** v0.10.0 pinned `0.2.0-rc.2`; v0.10.1 enumerated the then-supported groups; v0.11.2 broadened the host range; v0.12.0 added explicit `0.2.1`/`0.2.2` RC ranges for npm peer resolution; v0.14.1 extended prerelease-safe `0.2.x` (`0.2.0`–`0.2.5`) and `cordis` `4.x` (`4.0`–`4.5`) peer resolution for DSH `0.2.3-alpha.2`. The development dependency remains `0.2.0-rc.2` for backward API checks; it does not describe the SDK used in every runtime check.
 
@@ -139,7 +139,7 @@ A change to `normalize()` → inspect callers and a test lead → click a relati
 
 ![Impact X-Ray in actual DSH Desktop: changed normalize function, callers, tests and clickable source evidence](assets/impact-xray-mvp.gif)
 
-[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](docs/archive/IMPACT_XRAY_MVP.md) · [Install v0.14.2 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [Project](https://github.com/lemonxiny55/dsh-code-index)
+[Watch MP4](assets/impact-xray-mvp.mp4) · [Full-size GIF](assets/impact-xray-mvp.gif) · [Demo notes and reproduction](assets/impact-xray-mvp-demo.md) · [MVP report](docs/archive/IMPACT_XRAY_MVP.md) · [Install v0.14.3 from npm](https://www.npmjs.com/package/dsh-code-index/v/0.14.3) · [Project](https://github.com/lemonxiny55/dsh-code-index)
 
 Ask the Agent to call `code_change_context` with `{"repoRoot":"/absolute/path/to/repo","outputFormat":"xray"}`, expand the tool result, choose **Expand view**, and click any arrow:
 
@@ -245,7 +245,11 @@ Each Git worktree gets its own on-disk index and change state (up to 4 contexts 
 ## Validation Boundaries, Technical Specs & Release History
 
 <details>
-<summary>Validation boundaries & historical release acceptance (v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0)</summary>
+<summary>Validation boundaries & historical release acceptance (v0.14.3 / v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0)</summary>
+
+### v0.14.3 — Dedicated TSX Grammar, Centralized DSH Data Cache & DSH `0.3.x` Compatibility
+
+- **Verification scope:** Verified locally via `pnpm typecheck`, 39 Vitest suites (`389/389`, covering dedicated `tree-sitter-tsx` parsing, automatic `lang`-change cache invalidation, `dshHomePath`/`$DSH_HOME`/`~/.dsh` data-dir storage, one-time legacy `.dsh-code-index` migration, multi-session & linked-worktree `registry.json` tracking/pruning, `docs-sync`, `invariants`, `prompt-budget`, and `0.3.x` `semver` peer checks), production ESM/DTS/client builds (`pnpm build`), clean tarball runtime smoke against both `@deepseek-ai/dsh-tools@0.2.1-rc.3` and `@deepseek-ai/dsh-tools@0.3.0-rc.2` (with `NativeToolRegistry` + `@deepseek-ai/dsh-home-paths@0.3.0-rc.2`), and a live real-Agent session on **DSH Desktop `0.3.0-rc.2`** (`DeepSeek-V4.1-Flash High`: `.tsx` components parsed with 0 ERROR/0 MISSING including `src/client/impact-xray.tsx` and `src/client/index.tsx`, zero `.dsh-code-index/` created in target repos, and `~/.dsh/data/code-index/registry.json` linked the live session ID).
 
 ### v0.14.2 — Compact Tool Schemas, Slim Review Brief & `oh_modules` Exclusion
 
@@ -350,10 +354,12 @@ Options are passed as the plugin row's `config` in the profile patch (defaults a
 | `toolSurface` | `full` | Experimental `compact` mode exposes `code_index`, `code_context`, and enabled `code_health`; `full` preserves all tools |
 | `externalWatch` | `true` | Watch source files in active project contexts for external edits |
 | `watchDebounceMs` | `120` | Coalesce watcher events before refreshing affected files (minimum 20 ms) |
+| `storageMode` | `dsh-data` | Index cache location: centralized `~/.dsh/data/code-index/` (`dsh-data`, default) or legacy `<repo>/.dsh-code-index/` (`repo`) |
+| `cacheDir` | `""` | Optional custom cache directory override (empty uses `storageMode`) |
 
 ### How it works
 
-- **Index build & config resolution** (`src/buildIndex.ts`, `src/alias.ts`, `src/workspace.ts`): recursive scan (excludes applied), per-file tree-sitter extraction (`src/extract.ts`), lightweight alias & workspace manifest normalization (`tsconfig`/`jsconfig`/`package.json`/`oh-package.json5`/`pnpm-workspace.yaml`/`Cargo.toml`/`go.work`/`build-profile.json5`), JSON cache (schema 5) under `<repo>/.dsh-code-index/`, incremental refresh by source & config mtime (no source bodies persisted).
+- **Index build & config resolution** (`src/buildIndex.ts`, `src/alias.ts`, `src/workspace.ts`): recursive scan (excludes applied), per-file tree-sitter extraction (`src/extract.ts`, including dedicated `tree-sitter-tsx` for `.tsx`), lightweight alias & workspace manifest normalization (`tsconfig`/`jsconfig`/`package.json`/`oh-package.json5`/`pnpm-workspace.yaml`/`Cargo.toml`/`go.work`/`build-profile.json5`), JSON cache (schema 5) stored by default under `~/.dsh/data/code-index/indexes/<hash>.json` (via DSH's `dshHomePath` service or `$DSH_HOME`) alongside `registry.json` for Git worktree & session tracking, incremental refresh by source & config mtime (no source bodies persisted; one-time non-destructive read from legacy `<repo>/.dsh-code-index/`).
 - **Search** (`src/search.ts`): pure scoring — exact `1` / prefix `0.8` / substring `0.5`, export boost, name order tiebreak.
 - **Repo map** (`src/repomap.ts`): personalized PageRank over the import graph (teleport = per-file density share, so hub files that are themselves imported by other hubs rise above flat in-degree counting), seeded by the density-aware file score (class/interface/function weighted, test paths damped), top-N files, per-file symbol cap, hard char truncation.
 - **Call graph** (`src/refgraph.ts`): call sites extracted per file (per language, with their enclosing function) resolve through local scopes, configured aliases, and bounded barrel re-exports (`maxReexportDepth = 3`, cycle-guarded) into callers and callees — `code_refs` exposes this directly, and `code_search` uses call fan-in as a ranking tie-break.

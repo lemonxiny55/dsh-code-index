@@ -76,7 +76,7 @@ describe('documentation and metadata sync', () => {
       const table = parseMarkdownConfigTable(content)
       expect([...table.keys()].sort(), `${label} config keys drifted from src/config.ts`).toEqual(expectedKeys)
       for (const [key, value] of Object.entries(defaults)) {
-        const expectedText = Array.isArray(value) ? JSON.stringify(value) : String(value)
+        const expectedText = Array.isArray(value) || value === '' ? JSON.stringify(value) : String(value)
         expect(table.get(key), `${label} default for ${key} drifted`).toBe(expectedText)
       }
     }

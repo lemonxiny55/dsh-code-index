@@ -1,6 +1,7 @@
 /** Plugin configuration: merged once at apply time, read wherever needed. */
 
 import type { IndexOptions } from './types.js'
+import type { CacheStorageMode } from './store.js'
 import Schema from '@deepseek-ai/schemastery'
 
 /** DSH 0.1.7+ renders fields marked volatile in its per-plugin config forms. */
@@ -14,6 +15,8 @@ export const Config = Schema.object({
   toolSurface: Schema.string().default('full').volatile(),
   externalWatch: Schema.boolean().default(true).volatile(),
   watchDebounceMs: Schema.number().default(120).volatile(),
+  storageMode: Schema.string().default('dsh-data').volatile(),
+  cacheDir: Schema.string().default('').volatile(),
 })
 
 export interface PluginConfig {
@@ -35,6 +38,10 @@ export interface PluginConfig {
   externalWatch?: boolean
   /** Coalesce filesystem events before refreshing affected files. */
   watchDebounceMs?: number
+  /** Where index caches are stored: centralized DSH user data dir (default) or legacy in-repo folder. */
+  storageMode?: CacheStorageMode
+  /** Optional custom cache directory override (empty uses `storageMode`). */
+  cacheDir?: string
 }
 
 interface EffectiveConfig {
@@ -47,6 +54,8 @@ interface EffectiveConfig {
   toolSurface: 'full' | 'compact'
   externalWatch: boolean
   watchDebounceMs: number
+  storageMode: CacheStorageMode
+  cacheDir: string
 }
 
 const DEFAULTS: EffectiveConfig = {
@@ -59,6 +68,8 @@ const DEFAULTS: EffectiveConfig = {
   toolSurface: 'full',
   externalWatch: true,
   watchDebounceMs: 120,
+  storageMode: 'dsh-data',
+  cacheDir: '',
 }
 
 const state: { current: EffectiveConfig } = { current: { ...DEFAULTS } }
@@ -90,6 +101,10 @@ export function applyConfig(partial?: PluginConfig): void {
   if (!Number.isFinite(state.current.watchDebounceMs) || state.current.watchDebounceMs < 20) {
     state.current.watchDebounceMs = DEFAULTS.watchDebounceMs
   }
+  if (state.current.storageMode !== 'dsh-data' && state.current.storageMode !== 'repo') {
+    state.current.storageMode = DEFAULTS.storageMode
+  }
+  state.current.cacheDir = typeof state.current.cacheDir === 'string' ? state.current.cacheDir.trim() : DEFAULTS.cacheDir
 }
 
 function unwrapVolatile<T>(value: T): T {

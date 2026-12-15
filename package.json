@@ -1,6 +1,6 @@
 {
   "name": "dsh-code-index",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "description": "Local code intelligence for DeepSeek Harness (DSH): Review Briefs, Impact X-Ray, call graphs, bounded Context Packs, and ArkTS (.ets) parsing.",
   "type": "module",
   "main": "./dist/index.js",
@@ -56,7 +56,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.1 <5.0.0 || >=4.0.5-0 <5.0.0 || >=4.1.0-0 <5.0.0 || >=4.2.0-0 <5.0.0 || >=4.3.0-0 <5.0.0 || >=4.4.0-0 <5.0.0 || >=4.5.0-0 <5.0.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0 || >=0.2.1-0 <0.3.0 || >=0.2.2-0 <0.3.0 || >=0.2.3-0 <0.3.0 || >=0.2.4-0 <0.3.0 || >=0.2.5-0 <0.3.0"
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.4.0 || >=0.2.1-0 <0.4.0 || >=0.2.2-0 <0.4.0 || >=0.2.3-0 <0.4.0 || >=0.2.4-0 <0.4.0 || >=0.2.5-0 <0.4.0 || >=0.3.0-0 <0.4.0 || >=0.3.1-0 <0.4.0 || >=0.3.2-0 <0.4.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

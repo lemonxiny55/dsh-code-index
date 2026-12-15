@@ -17,6 +17,11 @@ const SAMPLES: Record<LanguageId, { rel: string; code: string; expectedSymbol: s
     code: 'export function tsSample(x: number): number { return x + 1 }\n',
     expectedSymbol: 'tsSample',
   },
+  tsx: {
+    rel: 'src/ts/Component.tsx',
+    code: 'export function TsxSample({ title }: { title: string }) { return <section><h1>{title}</h1></section> }\n',
+    expectedSymbol: 'TsxSample',
+  },
   javascript: {
     rel: 'src/js/mod.js',
     code: 'export function jsSample(x) { return x + 1 }\n',

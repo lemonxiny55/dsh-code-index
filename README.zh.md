@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-code-index)](https://www.npmjs.com/package/dsh-code-index)
 [![CI](https://github.com/lemonxiny55/dsh-code-index/actions/workflows/ci.yml/badge.svg)](https://github.com/lemonxiny55/dsh-code-index/actions)
 
-[English](README.md) | 中文 · [v0.14.2 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.2) · [npm v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [CHANGELOG](CHANGELOG.md)
+[English](README.md) | 中文 · [v0.14.3 Release](https://github.com/lemonxiny55/dsh-code-index/releases/tag/v0.14.3) · [npm v0.14.3](https://www.npmjs.com/package/dsh-code-index/v/0.14.3) · [CHANGELOG](CHANGELOG.md)
 
 > **在 AI 动手改代码之前，先看清“爆炸半径”。**
 >
@@ -24,7 +24,7 @@
 需要 **Node ≥ 22**（已在 Node 22/24 验证），并确保 DSH 宿主中的第一方包版本配套。用 Desktop 自带的 `dsh` CLI 一行安装：
 
 ```sh
-dsh plugin --profile desktop add dsh-code-index@0.14.2
+dsh plugin --profile desktop add dsh-code-index@0.14.3
 ```
 
 安装后重启 DSH Desktop，即可直接向 Agent 发送试用指令：
@@ -41,15 +41,15 @@ dsh plugin --profile desktop add dsh-code-index@0.14.2
 ### Web profile 安装
 
 ```sh
-npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.2
+npx @deepseek-ai/dsh@0.2.1-rc.2 plugin --profile web add dsh-code-index@0.14.3
 npx @deepseek-ai/dsh@0.2.1-rc.2 web
 ```
 
-也可在匹配的 `0.2.0-rc.2` 或 `0.2.3-alpha.2` profile 中从 npm 或本地检出目录安装：
+也可在匹配的 `0.2.0-rc.2`、`0.2.3-alpha.2` 或 `0.3.0-rc.2` profile 中从 npm 或本地检出目录安装：
 
 ```sh
 # 从 npm（预编译）
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.2
+npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-code-index@0.14.3
 
 # 或从包含本仓库检出副本的目录
 npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add ./dsh-code-index
@@ -80,10 +80,10 @@ dsh plugin --profile web add .
 
 需要 `dsh`（任意安装方式——npx、npm 或源码）与 Node ≥ 22。
 
-- **声明的 `0.2.x` peer 兼容范围（`v0.14.1` 更新）：**
-  - `@deepseek-ai/dsh-tools`: `>=0.2.0-rc.2 <0.3.0 || >=0.2.1-0 <0.3.0 || >=0.2.2-0 <0.3.0 || >=0.2.3-0 <0.3.0 || >=0.2.4-0 <0.3.0 || >=0.2.5-0 <0.3.0`
+- **声明的 `0.2.x` / `0.3.x` peer 兼容范围（`v0.14.3` 更新）：**
+  - `@deepseek-ai/dsh-tools`: `>=0.2.0-rc.2 <0.4.0 || >=0.2.1-0 <0.4.0 || >=0.2.2-0 <0.4.0 || >=0.2.3-0 <0.4.0 || >=0.2.4-0 <0.4.0 || >=0.2.5-0 <0.4.0 || >=0.3.0-0 <0.4.0 || >=0.3.1-0 <0.4.0 || >=0.3.2-0 <0.4.0`
   - `@deepseek-ai/cordis`（可选）：`>=4.0.1 <5.0.0 || >=4.0.5-0 <5.0.0 || >=4.1.0-0 <5.0.0 || >=4.2.0-0 <5.0.0 || >=4.3.0-0 <5.0.0 || >=4.4.0-0 <5.0.0 || >=4.5.0-0 <5.0.0`
-- **“声明兼容范围”与“已实测验证版本”明确区分：** 上述覆盖 `-alpha`/`-rc` 的范围修复了 `0.2.x` 系列（含 DSH `0.2.3-alpha.2` 与 `cordis@4.2.0-alpha.1`）在常规 npm/pnpm 下无需 `--force` 或 `--legacy-peer-deps` 的 peer 解析，同时保留 `<0.3.0` / `<5.0.0` 安全上限。允许解析不代表已对未来未发布的 `0.2.4`/`0.2.5` 全部运行验收；已实测验证的宿主/SDK 版本以文末“验证边界”中的精确记录为准（`0.2.0-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.2-rc.1` 与 `0.2.3-alpha.2`）。
+- **“声明兼容范围”与“已实测验证版本”明确区分：** 上述覆盖 `-alpha`/`-rc` 的范围支持 `0.2.x` 与 `0.3.x` 系列（含 DSH `0.2.3-alpha.2` 与 `0.3.0-rc.2` / `cordis@4.2.0`）在常规 npm/pnpm 下无需 `--force` 或 `--legacy-peer-deps` 正常完成 peer 解析，同时保留 `<0.4.0` / `<5.0.0` 安全上限。允许解析不代表已对未来未发布的 `0.3.1`/`0.3.2` 全部运行验收；已实测验证的宿主/SDK 版本以文末“验证边界”中的精确记录为准（`0.2.0-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.2-rc.1`、`0.2.3-alpha.2` 与 `0.3.0-rc.2`）。
 - 请保持 DSH/`dsh-tools` 及其他第一方包的版本配套；插件接口仍属于预览 API。
 - **兼容历史：** v0.10.0 精确锁定 `0.2.0-rc.2`；v0.10.1 列举当时支持的版本组；v0.11.2 放宽宿主范围；v0.12.0 为 npm peer 解析补充 `0.2.1`/`0.2.2` 显式 RC 范围；v0.14.1 进一步将兼容范围放宽至 `0.2.0`–`0.2.5` 与 `cordis` `4.0`–`4.5` 预发布版本以支持 DSH `0.2.3-alpha.2`。开发依赖保留 `0.2.0-rc.2` 以检查旧版 API，不代表每次运行时验证均使用该 SDK。
 
@@ -139,7 +139,7 @@ node.exe scripts\fix-wsl-links.mjs C:\Users\you\.dsh\profiles\web   # dsh profil
 
 ![真实 DSH Desktop 中的 Impact X-Ray：变更的 normalize、调用者、测试与可点击的源码证据](assets/impact-xray-mvp.gif)
 
-[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.2](https://www.npmjs.com/package/dsh-code-index/v/0.14.2) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
+[观看 MP4](assets/impact-xray-mvp.mp4) · [全尺寸 GIF](assets/impact-xray-mvp.gif) · [演示说明与复现](assets/impact-xray-mvp-demo.md) · [MVP 报告](docs/archive/IMPACT_XRAY_MVP.md) · [从 npm 安装 v0.14.3](https://www.npmjs.com/package/dsh-code-index/v/0.14.3) · [项目主页](https://github.com/lemonxiny55/dsh-code-index)
 
 让 Agent 调用 `code_change_context` 并传入 `{"repoRoot":"D:/absolute/path/to/repo","outputFormat":"xray"}`，展开工具结果，选择“放大查看”，再点击任意箭头：
 
@@ -245,7 +245,11 @@ node scripts/impact-xray-demo.mjs D:/absolute/path/to/new-demo-repo
 ## 严谨声明、技术细节与历史验收
 
 <details>
-<summary>验证边界与历史版本验收记录（v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0）</summary>
+<summary>验证边界与历史版本验收记录（v0.14.3 / v0.14.2 / v0.14.1 / v0.14.0 / v0.13.0 / v0.12.0 / v0.11.1 / v0.10.0）</summary>
+
+### v0.14.3 — 独立 TSX 语法、集中式 `~/.dsh/data/code-index` 缓存与 DSH `0.3.x` 兼容
+
+- **验收范围：** 已通过本地 `pnpm typecheck`、39 个 Vitest 测试套件（`389/389`，覆盖独立 `tree-sitter-tsx` 解析、`lang` 变更自动失效重解析、`dshHomePath`/`$DSH_HOME`/`~/.dsh` 集中存储、旧 `.dsh-code-index` 单次无损迁移、多会话与 linked worktree `registry.json` 追踪与清理、`docs-sync`、`invariants`、`prompt-budget` 及 `0.3.x` peer 边界检查）、ESM/DTS/Client 生产构建（`pnpm build`）、面向 `@deepseek-ai/dsh-tools@0.2.1-rc.3` 与 `0.3.0-rc.2`（含 `NativeToolRegistry` + `@deepseek-ai/dsh-home-paths@0.3.0-rc.2`）的干净 tarball 冒烟验收，以及 **DSH Desktop `0.3.0-rc.2`** 真实 Agent 会话实机验证（`DeepSeek-V4.1-Flash High`：`.tsx` 组件 0 ERROR/0 MISSING 解析含本仓库 `src/client/impact-xray.tsx` 与 `src/client/index.tsx`，目标 Git 仓库 0 `.dsh-code-index/` 污染，且 `~/.dsh/data/code-index/registry.json` 已正确关联实时会话 ID）。
 
 ### v0.14.2 — 工具 Schema 瘦身、紧凑 Review Brief 与 `oh_modules` 排除
 
@@ -350,10 +354,12 @@ node scripts/impact-xray-demo.mjs D:/absolute/path/to/new-demo-repo
 | `toolSurface` | `full` | 实验性的 `compact` 模式只暴露 `code_index`、`code_context` 和已启用的 `code_health`；`full` 保持全部工具 |
 | `externalWatch` | `true` | 监听当前活动项目的外部源码变更 |
 | `watchDebounceMs` | `120` | 合并文件事件后再刷新受影响文件（最小 20 毫秒） |
+| `storageMode` | `dsh-data` | 索引缓存位置：集中存于 `~/.dsh/data/code-index/`（`dsh-data`，默认）或旧版仓库内 `<repo>/.dsh-code-index/`（`repo`） |
+| `cacheDir` | `""` | 可选的自定义缓存目录覆盖（为空时按 `storageMode` 决定） |
 
 ### 工作原理
 
-- **索引构建与配置解析**（`src/buildIndex.ts`、`src/alias.ts`、`src/workspace.ts`）：递归扫描（应用排除规则），逐文件 tree-sitter 提取（`src/extract.ts`），轻量归一化别名与工作区配置（`tsconfig`/`jsconfig`/`package.json`/`oh-package.json5`/`pnpm-workspace.yaml`/`Cargo.toml`/`go.work`/`build-profile.json5`），JSON 缓存（schema 5）置于 `<repo>/.dsh-code-index/`，按源码及配置 mtime 增量刷新（不持久化源码正文）。
+- **索引构建与配置解析**（`src/buildIndex.ts`、`src/alias.ts`、`src/workspace.ts`）：递归扫描（应用排除规则），逐文件 tree-sitter 提取（`src/extract.ts`，含面向 `.tsx` 的独立 `tree-sitter-tsx` 语法），轻量归一化别名与工作区配置（`tsconfig`/`jsconfig`/`package.json`/`oh-package.json5`/`pnpm-workspace.yaml`/`Cargo.toml`/`go.work`/`build-profile.json5`），JSON 缓存（schema 5）默认集中存于 `~/.dsh/data/code-index/indexes/<hash>.json`（优先 DSH `dshHomePath` 服务，回退 `$DSH_HOME` / `~/.dsh`）并维护 `registry.json` 关联 Git worktree 与会话，按源码及配置 mtime 增量刷新（不持久化源码正文；旧版 `<repo>/.dsh-code-index/` 仅做一次性只读迁移）。
 - **搜索**（`src/search.ts`）：纯打分——精确 `1` / 前缀 `0.8` / 子串 `0.5`，导出加权，名称序平局裁决。
 - **仓库地图**（`src/repomap.ts`）：import 图上的个性化 PageRank（传送向量 = 各文件密度份额，被其他枢纽文件引用的枢纽会比平铺入度统计排得更靠前），以密度感知的文件打分为底（class/interface/function 加权，测试路径衰减），取 Top-N 文件，每文件符号上限，硬截断。
 - **调用图**（`src/refgraph.ts`）：逐文件提取调用点（按语言，并记录其所属函数），通过局部作用域、配置别名与有界 barrel re-export 链（`maxReexportDepth = 3`，防环）解析成 callers 与 callees——`code_refs` 直接暴露，`code_search` 也把调用热度作为排名平局裁决。

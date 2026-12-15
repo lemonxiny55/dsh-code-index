@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -101,13 +101,21 @@ const expectedFiles = [
 for (const file of expectedFiles) assert.ok(listed.has(file), `tarball is missing ${file}`)
 
 const smokeDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-code-index-release-'))
+const smokeDshHome = path.join(smokeDir, 'dsh-home')
+const previousDshHome = process.env.DSH_HOME
+process.env.DSH_HOME = smokeDshHome
 let nativeCalls = 0
 try {
   run(npm, ['init', '--yes'], smokeDir)
   console.log('smoke fixture: normal npm peer resolution; no force or legacy-peer-deps')
+  const isV03 = semver.gte(toolsVersion, '0.3.0-0')
   const batchRuntime = semver.gte(toolsVersion, '0.2.2-rc.1')
-  run(npm, ['install', '--ignore-scripts', '--no-save', tarball, `@deepseek-ai/dsh-tools@${toolsVersion}`,
-    ...(batchRuntime ? [`@deepseek-ai/dsh-tool-executor-native@${toolsVersion}`] : [])], smokeDir)
+  const extraDeps = isV03
+    ? [`@deepseek-ai/dsh-home-paths@${toolsVersion}`]
+    : batchRuntime
+      ? [`@deepseek-ai/dsh-tool-executor-native@${toolsVersion}`]
+      : []
+  run(npm, ['install', '--ignore-scripts', '--no-save', tarball, `@deepseek-ai/dsh-tools@${toolsVersion}`, ...extraDeps], smokeDir)
 
   const installedPackage = JSON.parse(
     readFileSync(path.join(smokeDir, 'node_modules', packageJson.name, 'package.json'), 'utf8'),
@@ -120,6 +128,11 @@ try {
   const installedTools = JSON.parse(readFileSync(path.join(smokeDir, 'node_modules', '@deepseek-ai', 'dsh-tools', 'package.json'), 'utf8'))
   assert.equal(installedTools.version, toolsVersion, 'consumer must use the selected DSH tools version')
 
+  const consumerRequire = createRequire(path.join(smokeDir, 'package.json'))
+  const hostDshHomePath = isV03
+    ? (await import(pathToFileURL(consumerRequire.resolve('@deepseek-ai/dsh-home-paths')).href)).dshHomePath
+    : undefined
+
   const plugin = await import(
     pathToFileURL(path.join(smokeDir, 'node_modules', packageJson.name, 'dist', 'index.js')).href,
   )
@@ -129,6 +142,10 @@ try {
     effect(effect) {
       const disposer = effect()
       if (typeof disposer === 'function') disposers.push(disposer)
+    },
+    get(serviceName) {
+      if (serviceName === 'dshHomePath') return hostDshHomePath
+      return undefined
     },
     tools: {
       register(tool) {
@@ -150,11 +167,14 @@ try {
     'code_health',
   ])
 
-  const exec = { agent: { session: { header: { cwd: root } } } }
+  const exec = { agent: { session: { header: { id: 'smoke-session-1', cwd: root } } } }
   const tools = new Map(plugin.tools.map((tool) => [tool.name, tool]))
   const invoke = (name, args) => tools.get(name).execute(args, exec)
   const status = await invoke('code_index', { action: 'build', repoRoot: root })
   assert.match(status, /files indexed:/)
+  assert.match(status, /\(dsh-data\)/)
+  assert.match(status, /smoke-session-1/)
+  assert.ok(existsSync(path.join(smokeDshHome, 'data', 'code-index', 'registry.json')), 'registry.json must be created under DSH_HOME/data/code-index')
   assert.ok(Array.isArray(await invoke('code_symbols', { limit: 2, repoRoot: root })))
   assert.ok(Array.isArray(await invoke('code_search', { query: 'buildIndex', repoRoot: root })))
   assert.match(await invoke('code_map', { repoRoot: root }), /repo map|no indexable symbols/)
@@ -266,6 +286,20 @@ try {
     'fn caller() { let value = PublicOne { field: public_function(1) }; }',
   ].join('\n'))
 
+  // Issue #20 & #21: TSX grammar parses JSX cleanly without creating .dsh-code-index in the repo.
+  const tsxRoot = path.join(smokeDir, 'tsx-repo')
+  mkdirSync(path.join(tsxRoot, '.git'), { recursive: true })
+  mkdirSync(path.join(tsxRoot, 'app'), { recursive: true })
+  writeFileSync(
+    path.join(tsxRoot, 'app/account-workspace.tsx'),
+    'export function AccountWorkspace({ title }: { title: string }) { return <section><h1>{title}</h1></section> }\n',
+  )
+  const tsxStatus = await invoke('code_index', { action: 'build', repoRoot: tsxRoot })
+  assert.match(tsxStatus, /languages: tsx/)
+  assert.doesNotMatch(tsxStatus, /index incomplete:/)
+  assert.equal((await invoke('code_search', { query: 'AccountWorkspace', repoRoot: tsxRoot }))[0]?.file, 'app/account-workspace.tsx')
+  assert.equal(existsSync(path.join(tsxRoot, '.dsh-code-index')), false, 'default cache must not create .dsh-code-index inside target repos')
+
   // Multi-project isolation: A -> B -> A session switching, external add/delete freshness, and change context.
   const isoRepoA = path.join(smokeDir, 'iso-a')
   const isoRepoB = path.join(smokeDir, 'iso-b')
@@ -317,13 +351,15 @@ try {
 
   // Direct handlers above verify package behavior; this separate check runs
   // through the selected RC's real schema/dispatch/rendering pipeline.
-  const consumerRequire = createRequire(path.join(smokeDir, 'package.json'))
   const { Context } = await import(pathToFileURL(consumerRequire.resolve('@deepseek-ai/cordis')).href)
   const { default: ToolRuntime } = await import(pathToFileURL(consumerRequire.resolve('@deepseek-ai/dsh-tools')).href)
   const nativeContext = new Context()
   nativeContext.provide('systemPrompt', { tools: () => () => {}, section: () => () => {} })
   const runtime = new ToolRuntime(nativeContext)
-  if (batchRuntime) {
+  if (isV03) {
+    const { NativeToolRegistry } = await import(pathToFileURL(consumerRequire.resolve('@deepseek-ai/dsh-tools/pipeline')).href)
+    runtime.setRoot(new NativeToolRegistry('smoke'))
+  } else if (batchRuntime) {
     const { NativeToolExecutor } = await import(pathToFileURL(consumerRequire.resolve('@deepseek-ai/dsh-tool-executor-native')).href)
     runtime.setExecutor(new NativeToolExecutor(nativeContext))
   }
@@ -487,6 +523,8 @@ try {
     evidence: true, budgets: [300, 500, 5000], passed: true,
   }, null, 2) + '\n')
 } finally {
+  if (previousDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousDshHome
   if (process.env.CIX_SMOKE_KEEP === '1') console.log(`retained isolated smoke directory: ${smokeDir}`)
   else {
     assert.equal(path.dirname(path.resolve(smokeDir)), path.resolve(os.tmpdir()))

@@ -10,6 +10,8 @@ import {
   defaultCachePath,
   legacyCachePath,
   loadIndex,
+  repoCacheDir,
+  repoCachePath,
   saveIndex,
 } from './store.js'
 import type { IndexOptions, IndexedFile, RepoIndex, SymbolInfo } from './types.js'
@@ -44,8 +46,15 @@ export async function buildIndex(
       batch.map(async (f) => {
         const lang = languageForFile(f.abs)
         if (!lang) return null
-        if (prevMtime.get(f.rel) === f.mtimeMs && prevByPath.get(f.rel)?.diagnostic?.status !== 'failed' && !forcePaths.has(f.rel) && !forcePaths.has('*')) {
-          const cached = prevByPath.get(f.rel)!
+        const cached = prevByPath.get(f.rel)
+        if (
+          cached &&
+          prevMtime.get(f.rel) === f.mtimeMs &&
+          cached.lang === lang &&
+          cached.diagnostic?.status !== 'failed' &&
+          !forcePaths.has(f.rel) &&
+          !forcePaths.has('*')
+        ) {
           return {
             ...cached,
             mtimeMs: f.mtimeMs,
@@ -110,6 +119,21 @@ export async function buildIndexWithCache(
     if (oldPath !== cachePath) {
       prev = await loadIndex(oldPath)
       loadedLegacy = prev !== null
+    }
+  }
+  // One-time non-destructive migration from a legacy in-repo `.dsh-code-index/`
+  // cache when writing into centralized/custom storage. New writes always target `cachePath`.
+  if (!prev) {
+    const inRepoDir = repoCacheDir(root)
+    if (cacheKeyForRoot(path.dirname(cachePath)) !== cacheKeyForRoot(inRepoDir)) {
+      for (const candidate of [repoCachePath(root), legacyCachePath(root, inRepoDir)]) {
+        if (candidate === cachePath) continue
+        prev = await loadIndex(candidate)
+        if (prev) {
+          loadedLegacy = true
+          break
+        }
+      }
     }
   }
   const reusable = prev && cacheKeyForRoot(prev.root) === cacheKeyForRoot(root) ? prev : null

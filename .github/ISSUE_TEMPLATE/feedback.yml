@@ -10,14 +10,14 @@ body:
     id: dsh-version
     attributes:
       label: DSH version
-      placeholder: "0.2.3-alpha.2"
+      placeholder: "0.3.0-rc.2"
     validations:
       required: true
   - type: input
     id: plugin-version
     attributes:
       label: dsh-code-index version
-      placeholder: "0.14.2"
+      placeholder: "0.14.3"
     validations:
       required: true
   - type: input

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { encodeSymbolComponent, extractSymbols, extractAll } from '../src/extract.js'
+import { encodeSymbolComponent, extractSymbols, extractAll, languageForFile } from '../src/extract.js'
 import type { SymbolInfo } from '../src/types.js'
 
 const SAMPLE = `
@@ -439,5 +439,69 @@ describe('extractAll — C/C++ include specifiers', () => {
       'cpp',
     )
     expect(imports).toEqual(['net/socket.hpp', 'util.h'])
+  })
+})
+
+describe('extractAll — tsx grammar (JSX + TypeScript)', () => {
+  const TSX_SAMPLE = [
+    "import { useState } from 'react'",
+    "import { formatTitle } from './format'",
+    '',
+    'export type AccountWorkspaceMode = "mine" | "trash"',
+    '',
+    'export interface WorkspaceProps {',
+    '  mode: AccountWorkspaceMode',
+    '  title: string',
+    '}',
+    '',
+    'export function AccountWorkspace({ mode, title }: WorkspaceProps) {',
+    '  const [open, setOpen] = useState(false)',
+    '  const label = formatTitle(title)',
+    '  return (',
+    '    <>',
+    '      <section data-mode={mode}>',
+    '        <h1>{label}</h1>',
+    '        <button onClick={() => setOpen(!open)}>{open ? "Hide" : "Show"}</button>',
+    '      </section>',
+    '    </>',
+    '  )',
+    '}',
+    '',
+    'export const GenericList = <T extends string>({ items }: { items: T[] }) => (',
+    '  <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>',
+    ')',
+    '',
+    'export default function Page() {',
+    '  return <AccountWorkspace mode="mine" title="Reports" />',
+    '}',
+    '',
+  ].join('\n')
+
+  it('maps .tsx to the dedicated tsx language while keeping .ts on typescript', () => {
+    expect(languageForFile('apps/web/app/account-workspace.tsx')).toBe('tsx')
+    expect(languageForFile('apps/web/app/account-workspace.ts')).toBe('typescript')
+    expect(languageForFile('apps/web/app/widget.jsx')).toBe('javascript')
+  })
+
+  it('parses JSX components cleanly with zero errors and retains all symbols, imports, and calls', async () => {
+    const result = await extractAll(TSX_SAMPLE, 'tsx', 'apps/web/app/account-workspace.tsx')
+    expect(result.diagnostic).toEqual({
+      status: 'parsed',
+      errorCount: 0,
+      missingCount: 0,
+      issues: [],
+    })
+    const byName = new Map(result.symbols.map((s) => [s.name, s]))
+    expect(byName.get('AccountWorkspaceMode')).toMatchObject({ kind: 'type', exported: true })
+    expect(byName.get('WorkspaceProps')).toMatchObject({ kind: 'interface', exported: true })
+    expect(byName.get('AccountWorkspace')).toMatchObject({ kind: 'function', exported: true })
+    expect(byName.get('GenericList')).toMatchObject({ kind: 'variable', exported: true })
+    expect(byName.get('Page')).toMatchObject({ kind: 'function', exported: true })
+    // Function-body locals must stay excluded even in TSX components.
+    expect(byName.has('label')).toBe(false)
+    expect(result.imports).toEqual(['react', './format'])
+    expect(result.calls.some((c) => c.name === 'formatTitle' && c.from === 'AccountWorkspace')).toBe(true)
+    expect(result.calls.some((c) => c.name === 'useState' && c.from === 'AccountWorkspace')).toBe(true)
+    expect(result.calls.some((c) => c.name === 'map' && c.from === 'GenericList')).toBe(true)
   })
 })

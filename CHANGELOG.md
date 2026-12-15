@@ -2,6 +2,13 @@
 
 All notable changes to dsh-code-index are documented here.
 
+## 0.14.3 — Dedicated TSX Grammar, Centralized DSH Data Cache & DSH 0.3.x Compatibility
+
+- **Fix (#20 — TSX parsing):** Register first-class `tsx` language mapped to bundled `tree-sitter-tsx.wasm` (reusing TypeScript symbol/import/call queries and `CALLABLE_NODES`) so React/Next.js `.tsx` files parse cleanly with 0 errors instead of degrading to `partial` under the non-JSX TypeScript grammar. Add `cached.lang === lang` invalidation in `buildIndex` so previously cached `.tsx` entries automatically re-parse without deleting caches.
+- **Feat (#21 — Centralized `~/.dsh/data/code-index` cache & session registry):** Move default index storage out of target Git repositories into `~/.dsh/data/code-index/indexes/<hash>.json` (resolving via DSH's `dshHomePath('data', 'code-index')` when mounted, falling back to `$DSH_HOME/data/code-index` then `~/.dsh/data/code-index`) alongside `registry.json` tracking canonical roots, Git worktree metadata (`gitCommonDir`, `isWorktree`), and associated DSH session IDs (plus `pruneCacheRegistry` for stale cleanup). Perform a one-time non-destructive read migration from legacy `<repo>/.dsh-code-index/` caches while writing exclusively to the central store; expose `storageMode` (`"dsh-data" | "repo"`) and `cacheDir` config options and surface resolved cache path & linked sessions in `code_index`.
+- **Compat (DSH `0.3.x`):** Broaden `@deepseek-ai/dsh-tools` `peerDependencies` to cover `0.3.0-0`–`0.3.2-x` (`<0.4.0`), adapt `scripts/release-smoke.mjs` to DSH `0.3.0-rc.2` (`NativeToolRegistry` + `@deepseek-ai/dsh-home-paths`), and isolate Vitest `DSH_HOME` per test file.
+- **Verified (DSH Desktop `0.3.0-rc.2`):** Passed `tsc --noEmit`, 39 Vitest suites (`389/389`), ESM/DTS/client builds, clean tarball smoke against both `0.2.1-rc.3` and `0.3.0-rc.2`, and live real-Agent session on **DSH Desktop `0.3.0-rc.2`** (`DeepSeek-V4.1-Flash High`): `.tsx` files parsed with 0 ERROR/0 MISSING (including `src/client/impact-xray.tsx` and `src/client/index.tsx`), target Git repos stayed completely free of `.dsh-code-index/`, and `~/.dsh/data/code-index/registry.json` linked the live session ID.
+
 ## 0.14.2 — Compact Tool Schemas, Slim Review Brief & `oh_modules` Exclusion
 
 - **Fix (`src/scan.ts`):** Add `oh_modules` to `DEFAULT_EXCLUDED_DIRS` so HarmonyOS repositories without a `.gitignore` skip third-party packages cleanly, backed by a dedicated no-`.gitignore` HarmonyOS regression test.

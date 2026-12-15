@@ -1,10 +1,25 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { buildIndexWithCache } from '../src/buildIndex.js'
-import { cacheKeyForRoot, defaultCachePath, healSymbolFiles, loadIndex, saveIndex } from '../src/store.js'
+import {
+  CACHE_DIR_NAME,
+  cacheKeyForRoot,
+  defaultCachePath,
+  healSymbolFiles,
+  loadCacheRegistry,
+  loadIndex,
+  pruneCacheRegistry,
+  readGitWorktreeMetadata,
+  recordCacheAccess,
+  repoCachePath,
+  resolveCacheLocation,
+  resolveDefaultDataDir,
+  saveIndex,
+} from '../src/store.js'
 import { REPO_INDEX_SCHEMA_VERSION, type RepoIndex } from '../src/types.js'
 
 const dirs: string[] = []
@@ -118,7 +133,8 @@ describe('index persistence', () => {
 
   it('replaces cache contents with valid json', async () => {
     const root = await tempDir()
-    const cachePath = defaultCachePath(root)
+    const cacheDir = path.join(root, 'cache')
+    const cachePath = defaultCachePath(root, cacheDir)
     const value: RepoIndex = {
       schemaVersion: REPO_INDEX_SCHEMA_VERSION,
       root,
@@ -152,5 +168,225 @@ describe('index persistence', () => {
     const rebuilt = await buildIndexWithCache(root)
     expect(rebuilt.schemaVersion).toBe(REPO_INDEX_SCHEMA_VERSION)
     expect(rebuilt.files).toHaveLength(1)
+  })
+
+  it('re-parses cached .tsx files automatically when their mapped language changes from typescript to tsx', async () => {
+    const root = await tempDir()
+    await mkdir(path.join(root, 'src'))
+    const tsxPath = path.join(root, 'src', 'App.tsx')
+    await writeFile(
+      tsxPath,
+      'export function AccountWorkspace() { return <main><h1>Ready</h1></main> }\n',
+    )
+    const sourceStat = await stat(tsxPath)
+    const cacheDir = path.join(root, 'cache')
+    const staleTsxCache: RepoIndex = {
+      schemaVersion: REPO_INDEX_SCHEMA_VERSION,
+      root,
+      generatedAt: 123,
+      excludedDirs: [],
+      files: [{
+        path: 'src/App.tsx',
+        lang: 'typescript',
+        mtimeMs: sourceStat.mtimeMs,
+        symbols: [],
+        diagnostic: { status: 'partial', errorCount: 12, missingCount: 4, issues: [{ kind: 'ERROR', line: 1 }] },
+      }],
+    }
+    await saveIndex(defaultCachePath(root, cacheDir), staleTsxCache)
+
+    const rebuilt = await buildIndexWithCache(root, {}, cacheDir)
+    expect(rebuilt.files).toHaveLength(1)
+    expect(rebuilt.files[0]).toMatchObject({
+      path: 'src/App.tsx',
+      lang: 'tsx',
+      diagnostic: { status: 'parsed', errorCount: 0, missingCount: 0, issues: [] },
+    })
+    expect(rebuilt.files[0].symbols.some((s) => s.name === 'AccountWorkspace')).toBe(true)
+  })
+
+  it('stores caches under DSH data dir by default without creating .dsh-code-index inside the repo', async () => {
+    const root = await tempDir()
+    await mkdir(path.join(root, '.git'))
+    await mkdir(path.join(root, 'src'))
+    await writeFile(path.join(root, 'src', 'index.ts'), 'export function cleanRepo() { return 1 }\n')
+
+    const customHostHome = await tempDir()
+    const hostDataDir = resolveDefaultDataDir((...parts) => path.join(customHostHome, ...parts))
+    expect(hostDataDir).toBe(path.join(customHostHome, 'data', 'code-index'))
+
+    const location = resolveCacheLocation(root, {
+      storageMode: 'dsh-data',
+      dshHomePath: (...parts) => path.join(customHostHome, ...parts),
+    })
+    expect(location.mode).toBe('dsh-data')
+    expect(location.indexesDir).toBe(path.join(hostDataDir, 'indexes'))
+    expect(location.registryPath).toBe(path.join(hostDataDir, 'registry.json'))
+
+    await buildIndexWithCache(root, {}, location.indexesDir)
+    expect(await loadIndex(location.cachePath)).not.toBeNull()
+    await expect(stat(path.join(root, CACHE_DIR_NAME))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('migrates legacy in-repo .dsh-code-index cache once into centralized storage without writing back to repo', async () => {
+    const root = await tempDir()
+    await mkdir(path.join(root, 'src'))
+    const tsPath = path.join(root, 'src', 'keep.ts')
+    const tsxPath = path.join(root, 'src', 'View.tsx')
+    await writeFile(tsPath, 'export const untouched = 1\n')
+    await writeFile(tsxPath, 'export function MigratedView() { return <div>ok</div> }\n')
+    const tsStat = await stat(tsPath)
+    const tsxStat = await stat(tsxPath)
+
+    const legacyInRepoPath = repoCachePath(root)
+    const legacy: RepoIndex = {
+      schemaVersion: REPO_INDEX_SCHEMA_VERSION,
+      root,
+      generatedAt: 100,
+      excludedDirs: [],
+      files: [
+        {
+          path: 'src/keep.ts',
+          lang: 'typescript',
+          mtimeMs: tsStat.mtimeMs,
+          symbols: [{
+            id: 'sym:v1:src/keep.ts#owner:fromLegacyInRepo@1',
+            name: 'fromLegacyInRepo',
+            kind: 'variable',
+            file: 'src/keep.ts',
+            line: 1,
+            endLine: 1,
+            exported: true,
+            signature: 'fromLegacyInRepo',
+            scope: [],
+            ordinal: 1,
+          }],
+        },
+        {
+          path: 'src/View.tsx',
+          lang: 'typescript',
+          mtimeMs: tsxStat.mtimeMs,
+          symbols: [],
+          diagnostic: { status: 'partial', errorCount: 5, missingCount: 2, issues: [{ kind: 'ERROR', line: 1 }] },
+        },
+      ],
+    }
+    await saveIndex(legacyInRepoPath, legacy)
+    const beforeLegacyStat = await stat(legacyInRepoPath)
+
+    const centralBase = await tempDir()
+    const location = resolveCacheLocation(root, { cacheDir: centralBase })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const migrated = await buildIndexWithCache(root, {}, location.indexesDir)
+
+    // Unchanged TS file reused the legacy in-repo extraction; stale TSX re-parsed with tree-sitter-tsx.
+    const keepFile = migrated.files.find((f) => f.path === 'src/keep.ts')!
+    const viewFile = migrated.files.find((f) => f.path === 'src/View.tsx')!
+    expect(keepFile.symbols[0].name).toBe('fromLegacyInRepo')
+    expect(viewFile.lang).toBe('tsx')
+    expect(viewFile.diagnostic?.status).toBe('parsed')
+    expect(viewFile.symbols.some((s) => s.name === 'MigratedView')).toBe(true)
+
+    // New write landed strictly in centralized storage; legacy in-repo cache was not rewritten.
+    expect(await loadIndex(location.cachePath)).not.toBeNull()
+    const afterLegacyStat = await stat(legacyInRepoPath)
+    expect(afterLegacyStat.mtimeMs).toBe(beforeLegacyStat.mtimeMs)
+  })
+
+  it('tracks sessions and linked Git worktree metadata in registry.json and supports pruning', async () => {
+    const parent = await tempDir()
+    const dataDir = await tempDir()
+    const primary = path.join(parent, 'primary')
+    const linked = path.join(parent, 'linked')
+    await mkdir(path.join(primary, 'src'), { recursive: true })
+    await writeFile(path.join(primary, 'src/index.ts'), 'export const primary = 1\n')
+    execFileSync('git', ['init', '--quiet', primary])
+    execFileSync('git', ['-C', primary, 'config', 'user.name', 'Store Test'])
+    execFileSync('git', ['-C', primary, 'config', 'user.email', 'store@example.invalid'])
+    execFileSync('git', ['-C', primary, 'add', '.'])
+    execFileSync('git', ['-C', primary, 'commit', '--quiet', '-m', 'init'])
+    execFileSync('git', ['-C', primary, 'worktree', 'add', '--quiet', '--detach', linked])
+
+    let linkedRemoved = false
+    try {
+      const primaryLoc = resolveCacheLocation(primary, { cacheDir: dataDir })
+      const linkedLoc = resolveCacheLocation(linked, { cacheDir: dataDir })
+      expect(primaryLoc.hash).not.toBe(linkedLoc.hash)
+
+      const primaryIdx = await buildIndexWithCache(primary, {}, primaryLoc.indexesDir)
+      const linkedIdx = await buildIndexWithCache(linked, {}, linkedLoc.indexesDir)
+
+      await recordCacheAccess(primaryLoc, {
+        canonicalRoot: primary,
+        index: primaryIdx,
+        sessionId: 'sess-a',
+        cwd: path.join(primary, 'src'),
+        now: 1000,
+      })
+      await recordCacheAccess(primaryLoc, {
+        canonicalRoot: primary,
+        index: primaryIdx,
+        sessionId: 'sess-b',
+        cwd: primary,
+        now: 2000,
+      })
+      await recordCacheAccess(linkedLoc, {
+        canonicalRoot: linked,
+        index: linkedIdx,
+        sessionId: 'sess-wt',
+        cwd: linked,
+        now: 3000,
+      })
+
+      const registry = await loadCacheRegistry(primaryLoc.registryPath!)
+      const primaryEntry = registry.entries[primaryLoc.hash]
+      const linkedEntry = registry.entries[linkedLoc.hash]
+      expect(primaryEntry.sessionIds).toEqual(['sess-b', 'sess-a'])
+      expect(primaryEntry.sessions['sess-a'].cwd).toBe(path.join(primary, 'src'))
+      expect(primaryEntry.git.isWorktree).toBe(false)
+      expect(linkedEntry.git.isWorktree).toBe(true)
+      expect(primaryEntry.git.gitCommonDir).toBeTruthy()
+      expect(linkedEntry.git.gitCommonDir).toBe(primaryEntry.git.gitCommonDir)
+      expect(linkedEntry.indexFile).toBe(`indexes/${linkedLoc.hash}.json`)
+
+      // Worktree metadata helper stays consistent.
+      expect((await readGitWorktreeMetadata(linked)).isWorktree).toBe(true)
+
+      // Detach sess-a via activeSessionIds and remove linked worktree before pruning.
+      execFileSync('git', ['-C', primary, 'worktree', 'remove', '--force', linked])
+      linkedRemoved = true
+      const pruned = await pruneCacheRegistry(dataDir, {
+        activeSessionIds: new Set(['sess-b']),
+        removeMissingRepos: true,
+        now: 4000,
+      })
+      expect(pruned.removedHashes).toEqual([linkedLoc.hash])
+      expect(pruned.removedSessions).toBeGreaterThanOrEqual(1)
+      await expect(stat(linkedLoc.cachePath)).rejects.toMatchObject({ code: 'ENOENT' })
+
+      const afterPrune = await loadCacheRegistry(primaryLoc.registryPath!)
+      expect(afterPrune.entries[linkedLoc.hash]).toBeUndefined()
+      expect(afterPrune.entries[primaryLoc.hash].sessionIds).toEqual(['sess-b'])
+    } finally {
+      if (!linkedRemoved) {
+        try {
+          execFileSync('git', ['-C', primary, 'worktree', 'remove', '--force', linked])
+        } catch {
+          // already removed
+        }
+      }
+    }
+  })
+
+  it('supports opt-in storageMode: repo for legacy in-repo caches', async () => {
+    const root = await tempDir()
+    await mkdir(path.join(root, 'src'))
+    await writeFile(path.join(root, 'src/a.ts'), 'export const x = 1\n')
+    const location = resolveCacheLocation(root, { storageMode: 'repo' })
+    expect(location.mode).toBe('repo')
+    expect(location.registryPath).toBeNull()
+    expect(location.cachePath).toBe(repoCachePath(root))
+    await buildIndexWithCache(root, {}, location.indexesDir)
+    expect(await loadIndex(repoCachePath(root))).not.toBeNull()
   })
 })

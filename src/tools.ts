@@ -15,18 +15,29 @@ import {
 import { buildTaskContext, renderTaskContext } from './context.js'
 import { renderContextPack, type ContextPack } from './context-pack.js'
 import { getConfig, indexOptions } from './config.js'
-import { RepoContextManager } from './repo-context.js'
+import { canonicalRepoRoot, RepoContextManager, type RepoSessionRef } from './repo-context.js'
+import {
+  loadCacheRegistry,
+  recordCacheAccess,
+  resolveCacheLocation,
+  type DshHomePathResolver,
+  type ResolvedCacheLocation,
+} from './store.js'
 import type { RepoIndex } from './types.js'
 import { indexIntegrityWarnings } from './integrity.js'
 import { buildImpactXray } from './impact-xray.js'
 import { buildReviewBrief } from './review-brief.js'
 
 /** Minimal structural types for the harness surfaces we touch. */
+interface ToolSessionContext {
+  id?: string
+  header?: { id?: string; cwd?: string }
+}
 interface ToolCwdContext {
   agent?: {
-    session?: { header?: { cwd?: string } }
+    session?: ToolSessionContext
   }
-  session?: { header?: { cwd?: string } }
+  session?: ToolSessionContext
   cwd?: string
 }
 type ToolRunExec = ToolCwdContext & { signal?: AbortSignal }
@@ -39,6 +50,7 @@ interface TextBlock {
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
 let activeRepoContexts: RepoContextManager | null = null
+let activeHostDataDirResolver: DshHomePathResolver | undefined
 
 export function activateRepoContextManager(manager: RepoContextManager | null): void {
   activeRepoContexts = manager
@@ -48,14 +60,56 @@ export function clearRepoContextManager(manager: RepoContextManager): void {
   if (activeRepoContexts === manager) activeRepoContexts = null
 }
 
-export function getIndex(root: string, force = false): Promise<RepoIndex> {
-  return activeRepoContexts
-    ? activeRepoContexts.get(root, force)
-    : buildIndexWithCache(root, indexOptions(), undefined, force ? new Set(['*']) : undefined)
+export function setHostDataDirResolver(resolver: DshHomePathResolver | undefined): void {
+  activeHostDataDirResolver = resolver
+}
+
+export function clearHostDataDirResolver(resolver: DshHomePathResolver | undefined): void {
+  if (activeHostDataDirResolver === resolver) activeHostDataDirResolver = undefined
+}
+
+export function resolveConfiguredCacheLocation(root: string): ResolvedCacheLocation {
+  const cfg = getConfig()
+  return resolveCacheLocation(root, {
+    storageMode: cfg.storageMode,
+    cacheDir: cfg.cacheDir,
+    dshHomePath: activeHostDataDirResolver,
+  })
+}
+
+export async function getIndex(
+  root: string,
+  force = false,
+  session?: RepoSessionRef,
+): Promise<RepoIndex> {
+  if (activeRepoContexts) return activeRepoContexts.get(root, force, session)
+  const canonical = await canonicalRepoRoot(root).catch(() => path.resolve(root))
+  const location = resolveConfiguredCacheLocation(canonical)
+  const index = await buildIndexWithCache(
+    canonical,
+    indexOptions(),
+    location.indexesDir,
+    force ? new Set(['*']) : undefined,
+  )
+  await recordCacheAccess(location, {
+    canonicalRoot: canonical,
+    index,
+    sessionId: session?.sessionId,
+    cwd: session?.cwd,
+  }).catch(() => null)
+  return index
 }
 
 export function invalidateIndexCache(): void {
   // Context ownership is scoped to plugin apply/dispose; no global snapshot survives reload.
+}
+
+function sessionRefFromExec(exec: ToolRunExec): RepoSessionRef {
+  const session = exec.agent?.session ?? exec.session
+  const rawId = session?.header?.id ?? session?.id
+  const sessionId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
+  const cwd = session?.header?.cwd ?? exec.cwd
+  return { sessionId, cwd }
 }
 
 async function resolveRoot(arg: string | undefined, exec: ToolRunExec): Promise<string> {
@@ -140,7 +194,19 @@ export const tools = [
     async execute(args: { action?: string; repoRoot?: string }, exec: ToolRunExec): Promise<string> {
       try {
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root, args.action === 'build')
+        const session = sessionRefFromExec(exec)
+        const index = await getIndex(root, args.action === 'build', session)
+        const canonical = await canonicalRepoRoot(root).catch(() => path.resolve(root))
+        const location = resolveConfiguredCacheLocation(canonical)
+        const registry = location.registryPath ? await loadCacheRegistry(location.registryPath) : null
+        const entry = registry?.entries[location.hash]
+        const linkedCount = entry?.sessionIds.length ?? 0
+        const sessionLine =
+          linkedCount > 0
+            ? `sessions: ${linkedCount} linked${session.sessionId ? ` (current: ${session.sessionId})` : ''}`
+            : session.sessionId
+              ? `session: ${session.sessionId}`
+              : null
         const total = index.files.reduce((n, f) => n + f.symbols.length, 0)
         const langs = new Set(index.files.map((f) => f.lang))
         return [
@@ -148,6 +214,8 @@ export const tools = [
           `files indexed: ${index.files.length}`,
           `symbols: ${total}`,
           `languages: ${[...langs].join(', ')}`,
+          `cache: ${location.cachePath} (${location.mode})`,
+          ...(sessionLine ? [sessionLine] : []),
           index.files.length === 0 ? 'no supported files found' : 'index up to date',
           ...indexIntegrityWarnings(index),
         ].join('\n')
@@ -216,7 +284,7 @@ export const tools = [
       exec: ToolRunExec,
     ): Promise<JsonValue[]> {
       const root = await resolveRoot(args.repoRoot, exec)
-      const index = await getIndex(root)
+      const index = await getIndex(root, false, sessionRefFromExec(exec))
       const hits = searchSymbols(
         index,
         { query: args.query, file: args.file, kind: args.kind, exportedOnly: args.exportedOnly },
@@ -266,7 +334,7 @@ export const tools = [
       exec: ToolRunExec,
     ): Promise<JsonValue[]> {
       const root = await resolveRoot(args.repoRoot, exec)
-      const index = await getIndex(root)
+      const index = await getIndex(root, false, sessionRefFromExec(exec))
       const hits = searchSymbols(index, { query: args.query }, args.limit ?? 20)
       return hits as unknown as JsonValue[]
     },
@@ -289,7 +357,7 @@ export const tools = [
     async execute(args: { repoRoot?: string }, exec: ToolRunExec): Promise<string> {
       try {
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, sessionRefFromExec(exec))
         const cfg = getConfig()
         const map = renderRepoMap(
           rankRepoMap(index, { topFiles: cfg.mapTopFiles }),
@@ -343,7 +411,7 @@ export const tools = [
     ): Promise<string> {
       try {
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, sessionRefFromExec(exec))
         const refs = symbolRefs(index, args.symbol, args.limit ?? 50)
         const direction = args.direction ?? 'both'
         const lines: string[] = []
@@ -469,7 +537,7 @@ export const tools = [
     ): Promise<string | Record<string, JsonValue>> {
       try {
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, sessionRefFromExec(exec))
         const input = changeContextInputFromArgs(args, root)
         const result = await buildChangeContext(index, input, {
           maxDepth: args.maxDepth,
@@ -553,7 +621,7 @@ export const tools = [
           throw new Error('task must be a non-empty string')
         }
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, sessionRefFromExec(exec))
         const result = await buildTaskContext(index, args.task, {
           budgetChars: args.budgetChars,
           maxFiles: args.maxFiles,
@@ -590,7 +658,7 @@ export const tools = [
     async execute(args: { limit?: number; repoRoot?: string }, exec: ToolRunExec): Promise<string> {
       try {
         const root = await resolveRoot(args.repoRoot, exec)
-        const index = await getIndex(root)
+        const index = await getIndex(root, false, sessionRefFromExec(exec))
         const limit = args.limit ?? 50
         const cycles = findCycles(index)
         const orphans = findOrphanModules(index)
