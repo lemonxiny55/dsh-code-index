@@ -2,6 +2,12 @@
 
 All notable changes to dsh-code-index are documented here.
 
+## Unreleased
+
+- Verify cached source against the working tree before reusing index rows or showing current-source excerpts. The derived index schema changes from v5 to v6; older caches are rebuilt.
+- Preserve distinct call sites, resolve explicit JS/TS exports and shadowing more precisely, and reuse derived reference data for unchanged host-owned snapshots.
+- Keep live tool and prompt registration in sync with settings, share map ranking across concurrent lookups, and release parsing resources only after pending work has settled.
+
 ## 0.14.3 — Dedicated TSX Grammar, Centralized DSH Data Cache & DSH 0.3.x Compatibility
 
 - **Fix (#20 — TSX parsing):** Register first-class `tsx` language mapped to bundled `tree-sitter-tsx.wasm` (reusing TypeScript symbol/import/call queries and `CALLABLE_NODES`) so React/Next.js `.tsx` files parse cleanly with 0 errors instead of degrading to `partial` under the non-JSX TypeScript grammar. Add `cached.lang === lang` invalidation in `buildIndex` so previously cached `.tsx` entries automatically re-parse without deleting caches.

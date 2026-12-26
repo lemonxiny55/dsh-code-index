@@ -11,9 +11,10 @@
 
 import path from 'node:path'
 import {
-  buildReferenceGraph,
+  graphForQuery,
   formatResolutionVia,
   MAX_REEXPORT_DEPTH,
+  type ReferenceEdge,
   type ResolutionLabel,
   type ResolutionProvenance,
 } from './refgraph.js'
@@ -57,7 +58,7 @@ export interface UnmappedChange {
 export interface ImpactHop {
   fromId: SymbolId | null
   toId: SymbolId
-  callSite: { file: string; line: number }
+  callSite: ReferenceEdge['callSite']
   resolution: ResolutionLabel
   reason: ResolutionProvenance
   via?: string
@@ -227,7 +228,7 @@ export async function buildChangeContext(
   const maxPaths = clamp(options.maxPaths, 1, 50, 10)
   const maxTests = clamp(options.maxTests, 1, 100, 20)
 
-  const graph = buildReferenceGraph(index)
+  const graph = graphForQuery(index)
   const moduleGraph = buildModuleGraph(index)
   const filesByPath = new Map(index.files.map((file) => [file.path, file]))
   const fileSet = new Set(filesByPath.keys())
@@ -515,7 +516,7 @@ export async function buildChangeContext(
 function hopOf(edge: {
   sourceId: SymbolId | null
   targetId: SymbolId
-  callSite: { file: string; line: number }
+  callSite: ReferenceEdge['callSite']
   resolution: ResolutionLabel
   provenance: ResolutionProvenance
   via?: string
@@ -524,7 +525,7 @@ function hopOf(edge: {
   return {
     fromId: edge.sourceId,
     toId: edge.targetId,
-    callSite: edge.callSite,
+    callSite: { ...edge.callSite },
     resolution: edge.resolution,
     reason: edge.provenance,
     ...(edge.via ? { via: edge.via } : {}),
@@ -654,7 +655,7 @@ function intersects(symbol: SymbolInfo, range: { startLine: number; endLine: num
  */
 function pathsToEntryPoints(
   changed: SymbolInfo,
-  graph: ReturnType<typeof buildReferenceGraph>,
+  graph: ReturnType<typeof graphForQuery>,
   incomingCount: Map<SymbolId, number>,
   maxDepth: number,
 ): SymbolPath[] {

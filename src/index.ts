@@ -180,7 +180,6 @@ import {
   activateRepoContextManager,
   clearHostDataDirResolver,
   clearRepoContextManager,
-  getIndex,
   invalidateIndexCache,
   resolveConfiguredCacheLocation,
   setHostDataDirResolver,
@@ -188,10 +187,11 @@ import {
 } from './tools.js'
 import { findRepoRoot } from './buildIndex.js'
 import { rankRepoMap, renderRepoMap } from './repomap.js'
-import { symbolCount } from './types.js'
+import { symbolCount, type RepoIndex } from './types.js'
+import { ownExtractionQueries } from './extract.js'
 import { applyConfig, getConfig, indexOptions, type PluginConfig } from './config.js'
 import { registerSettings } from './settings.js'
-import { RepoContextManager, type RepoSessionRef } from './repo-context.js'
+import { RepoContextManager } from './repo-context.js'
 import { cacheKeyForRoot, type DshHomePathResolver } from './store.js'
 
 export const inject = ['tools', 'systemPrompt'] as const
@@ -219,10 +219,92 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
       debounceMs: getConfig().watchDebounceMs,
     })
     activateRepoContextManager(repoContexts)
-    const updateConfig = (next?: PluginConfig): void => {
-      applyConfig(next)
-      repoContexts.reconfigure({ watch: getConfig().externalWatch, debounceMs: getConfig().watchDebounceMs })
+    let mounted = true
+    // The section API is synchronous. Keep one stale-while-refresh entry per
+    // cwd and render each immutable index once per effective configuration.
+    type MapEntry = { at: number; text: string; pending: Set<string | undefined>; seq: number; publishedSeq: number }
+    const maps = new Map<string, MapEntry>()
+    let rendered = new WeakMap<RepoIndex, string>()
+    const registrations = new Map<string, () => void>()
+
+    function promptText(rawContext: unknown): string {
+      if (!mounted || !getConfig().autoInject) return ''
+      const context = rawContext as PromptContext
+      const session = context.agent?.session ?? context.session
+      const base = session?.header?.cwd ?? process.cwd()
+      const rawId = session?.header?.id ?? session?.id
+      const sessionId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
+      const key = cacheKeyForRoot(base)
+      const entry: MapEntry = maps.get(key) ?? { at: -Infinity, text: '', pending: new Set(), seq: 0, publishedSeq: 0 }
+      maps.delete(key)
+      maps.set(key, entry)
+      if (maps.size > 4) maps.delete(maps.keys().next().value!)
+      if (Date.now() - entry.at >= getConfig().mapTtlMs && !entry.pending.has(sessionId)) {
+        // Different sessions still register their repository association, even
+        // when their lookups share one underlying index and one rendered map.
+        const seq = ++entry.seq
+        entry.pending.add(sessionId)
+        void (async () => {
+          let failed = false
+          let text = ''
+          try {
+            const root = await findRepoRoot(base)
+            if (!root || maps.get(key) !== entry) return
+            const index = await repoContexts.get(root, false, { sessionId, cwd: base })
+            if (maps.get(key) !== entry || seq < entry.publishedSeq) return
+            const cached = rendered.get(index)
+            if (cached !== undefined) { text = cached; return }
+            const cfg = getConfig()
+            const map = renderRepoMap(rankRepoMap(index, { topFiles: cfg.mapTopFiles }), { maxChars: cfg.mapMaxChars })
+            text = map ? `Project: ${index.root}\n${map}\n\n(summary: ${index.files.length} files, ${symbolCount(index)} symbols)` : ''
+            rendered.set(index, text)
+          } catch {
+            // A project map is optional; an indexing error must not block the prompt.
+            failed = true
+          } finally {
+            entry.pending.delete(sessionId)
+            if (maps.get(key) === entry) {
+              if (!failed && seq >= entry.publishedSeq) {
+                entry.publishedSeq = seq
+                entry.text = text
+                entry.at = Date.now()
+              } else if (failed && entry.pending.size === 0) {
+                // Preserve any existing stale map on failure while backing off retries.
+                entry.at = Date.now()
+              }
+            }
+          }
+        })()
+      }
+      return entry.text
     }
+
+    function reconcile(): void {
+      const cfg = getConfig()
+      function set(name: string, enabled: boolean, register: () => () => void) {
+        const remove = registrations.get(name)
+        if (enabled && !remove) registrations.set(name, register())
+        if (!enabled && remove) { remove(); registrations.delete(name) }
+      }
+      for (const tool of tools) {
+        const visible = (cfg.toolSurface === 'full' || ['code_index', 'code_context', 'code_health'].includes(tool.name))
+          && (tool.name !== 'code_health' || cfg.codeHealth)
+        set(tool.name, visible, () => ctx.tools.register(tool))
+      }
+      set('code-index:repo-map', cfg.autoInject, () => ctx.systemPrompt.section({
+        name: 'code-index:repo-map', order: 60, text: promptText,
+      }))
+    }
+
+    const updateConfig = (next?: PluginConfig): void => {
+      if (!mounted) return
+      applyConfig(next)
+      maps.clear()
+      rendered = new WeakMap()
+      repoContexts.reconfigure({ watch: getConfig().externalWatch, debounceMs: getConfig().watchDebounceMs })
+      reconcile()
+    }
+    reconcile()
     console.log('[dsh-code-index] plugin loaded')
 
     // User-editable settings resolve over the composed plugin row; when a
@@ -244,76 +326,11 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
     const removeVolatileListener = ctx.on?.('loader/volatile-update', () => updateConfig(pluginConfig))
     if (removeVolatileListener) disposers.push(removeVolatileListener)
 
-    const visibleTools =
-      getConfig().toolSurface === 'compact'
-        ? tools.filter((tool) => ['code_index', 'code_context', 'code_health'].includes(tool.name))
-        : tools
-    for (const tool of visibleTools) {
-      if (tool.name === 'code_health' && !getConfig().codeHealth) continue
-      disposers.push(ctx.tools.register(tool))
-      console.log(`[dsh-code-index] registered tool: ${tool.name}`)
-    }
-
-    // Resolve a distinct map from each DSH agent's current session context.
-    const cachedMaps = new Map<string, { root: string; at: number; text: string }>()
-    const saveMap = (key: string, value: { root: string; at: number; text: string }): void => {
-      cachedMaps.delete(key)
-      cachedMaps.set(key, value)
-      while (cachedMaps.size > 4) cachedMaps.delete(cachedMaps.keys().next().value!)
-    }
-
-    async function warmMap(base: string, session?: RepoSessionRef): Promise<void> {
-      const now = Date.now()
-      const cfg = getConfig()
-      const key = cacheKeyForRoot(base)
-      try {
-        const root = await findRepoRoot(base)
-        if (!root) {
-          saveMap(key, { root: '', at: now, text: '' })
-          return
-        }
-        const index = await getIndex(root, false, session)
-        const text = renderRepoMap(
-          rankRepoMap(index, { topFiles: cfg.mapTopFiles }),
-          { maxChars: cfg.mapMaxChars },
-        )
-        const stats = symbolCount(index)
-        saveMap(key, {
-          root: index.root,
-          at: Date.now(),
-          text: text ? `Project: ${index.root}\n${text}\n\n(summary: ${index.files.length} files, ${stats} symbols)` : '',
-        })
-      } catch {
-        saveMap(key, { root: '', at: now, text: '' }) // never let injection fail the boot
-      }
-    }
-
-    if (getConfig().autoInject) {
-      disposers.push(ctx.systemPrompt.section({
-        name: 'code-index:repo-map',
-        order: 60, // before tool guidance (100–199), after persona (0)
-        text: (rawContext) => {
-          const context = rawContext as PromptContext
-          const session = context.agent?.session ?? context.session
-          const base = session?.header?.cwd ?? process.cwd()
-          const rawId = session?.header?.id ?? session?.id
-          const sessionId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : undefined
-          const key = cacheKeyForRoot(base)
-          const now = Date.now()
-          const cached = cachedMaps.get(key)
-          if (cached && now - cached.at < getConfig().mapTtlMs) {
-            saveMap(key, cached)
-            return cached.text
-          }
-          void warmMap(base, { sessionId, cwd: base })
-          return cached?.text ?? ''
-        },
-      }))
-    }
-
+    const releaseQueries = ownExtractionQueries()
     return () => {
       const errors: unknown[] = []
-      for (const dispose of disposers.reverse()) {
+      mounted = false
+      for (const dispose of [...disposers, ...registrations.values()].reverse()) {
         try {
           dispose()
         } catch (error) {
@@ -322,8 +339,12 @@ export function apply(ctx: MinimalContext, pluginConfig?: PluginConfig) {
       }
       clearRepoContextManager(repoContexts)
       clearHostDataDirResolver(homePathResolver)
-      void repoContexts.dispose()
-      cachedMaps.clear()
+      // The synchronous host disposer cannot wait; keep the shared plans
+      // owned until this manager has actually stopped extracting.
+      void repoContexts.dispose().catch((error: unknown) => {
+        console.warn('[dsh-code-index] manager teardown failed:', error)
+      }).finally(releaseQueries)
+      maps.clear()
       console.log('[dsh-code-index] plugin unloaded')
       if (errors.length > 0) throw new AggregateError(errors, 'failed to unload dsh-code-index')
     }

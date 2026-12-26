@@ -489,7 +489,7 @@ describe('M1: Cache Schema v5, no source persistence, and config hot invalidatio
 
     const built = await buildIndexWithCache(root)
     expect(built.schemaVersion).toBe(REPO_INDEX_SCHEMA_VERSION)
-    expect(built.schemaVersion).toBe(5)
+    expect(built.schemaVersion).toBe(6)
 
     // Verify no source bodies are persisted in cache JSON
     const rawCache = await readFile(cachePath, 'utf8')

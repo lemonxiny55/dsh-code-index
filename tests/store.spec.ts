@@ -59,6 +59,7 @@ describe('index persistence', () => {
         path: 'src/index.ts',
         lang: 'typescript',
         mtimeMs: sourceStat.mtimeMs,
+        sourceDigest: createHash('sha256').update(await readFile(sourcePath)).digest('hex'),
         symbols: [{ id: 'sym:v1:src/index.ts#owner:legacyOnly@1', name: 'legacyOnly', kind: 'variable', file: '', line: 1, endLine: 1, exported: true, signature: 'legacyOnly', scope: [], ordinal: 1 }],
       }],
     }
@@ -249,6 +250,7 @@ describe('index persistence', () => {
           path: 'src/keep.ts',
           lang: 'typescript',
           mtimeMs: tsStat.mtimeMs,
+          sourceDigest: createHash('sha256').update(await readFile(tsPath)).digest('hex'),
           symbols: [{
             id: 'sym:v1:src/keep.ts#owner:fromLegacyInRepo@1',
             name: 'fromLegacyInRepo',

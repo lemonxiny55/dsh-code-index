@@ -9,8 +9,8 @@
 import { buildChangeContext, collectSeedTests, type AffectedTest, type ChangeContextResult } from './change-context.js'
 import { rankRepoMap, scoreFile } from './repomap.js'
 import {
-  buildReferenceGraph,
-  callerCounts,
+  graphForQuery,
+  countsForQuery,
   type ReferenceEdge,
   type ResolutionLabel,
 } from './refgraph.js'
@@ -332,7 +332,7 @@ function gatherPrimarySymbols(
 }
 
 function edgeText(
-  graph: ReturnType<typeof buildReferenceGraph>,
+  graph: ReturnType<typeof graphForQuery>,
   edge: ReferenceEdge,
   direction: 'caller' | 'callee',
 ): string {
@@ -345,7 +345,7 @@ function edgeText(
 }
 
 function collectRelationships(
-  graph: ReturnType<typeof buildReferenceGraph>,
+  graph: ReturnType<typeof graphForQuery>,
   primary: readonly ContextSymbol[],
 ): ContextRelationship[] {
   const rows: ContextRelationship[] = []
@@ -471,7 +471,7 @@ export async function buildTaskContext(
     maxSymbols,
     changedIds,
     changedFiles,
-    callerCounts(index),
+    countsForQuery(index),
   )
   const taskFiles = new Set(primarySymbols.filter(seed => seed.reason !== 'declaration intersects current change')
     .map(seed => seed.symbol.file))
@@ -492,7 +492,7 @@ export async function buildTaskContext(
       paths: changeContext.paths.filter(row => changedIds.has(row.changed.id)),
     }
   }
-  const graph = route.includeRelationships ? buildReferenceGraph(index) : null
+  const graph = route.includeRelationships ? graphForQuery(index) : null
   const relationships = graph ? collectRelationships(graph, primarySymbols) : []
   if (changeContext) {
     const existing = new Set(relationships.map((row) => row.key))

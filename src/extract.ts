@@ -341,17 +341,45 @@ function getLanguage(id: LanguageId): Promise<Language> {
         ? fileURLToPath(new URL('../grammars/tree-sitter-arkts.wasm', import.meta.url))
         : path.join(WASM_DIR, `${GRAMMAR_NAMES[id]}.wasm`)
       const bytes = await readFile(grammarPath)
-      const lang = await Language.load(bytes)
-      // Precompile queries per language to catch authoring errors early.
-      // (0.25 deprecates lang.query(); use the Query constructor.)
-      new Query(lang, QUERIES[id]).delete()
-      new Query(lang, IMPORT_QUERIES[id]).delete()
-      new Query(lang, CALL_QUERIES[id]).delete()
-      return lang
+      return Language.load(bytes)
     })
     languageCache.set(id, entry)
   }
   return entry
+}
+
+// A compiled query belongs to its grammar's WASM instance. All capture walks
+// below are synchronous: no in-flight walk can interleave with cache teardown.
+const plans = new Map<Language, Query[]>()
+function queriesFor(lang: Language, id: LanguageId): Query[] {
+  const existing = plans.get(lang)
+  if (existing) return existing
+  const queries: Query[] = []
+  try {
+    for (const pattern of [QUERIES[id], IMPORT_QUERIES[id], CALL_QUERIES[id]]) {
+      queries.push(new Query(lang, pattern))
+    }
+    plans.set(lang, queries)
+    return queries
+  } catch (error) {
+    for (const query of queries) query.delete()
+    throw error
+  }
+}
+
+// A manager may still be draining work when another plugin instance mounts.
+const planOwners = new Set<symbol>()
+export function ownExtractionQueries(): () => void {
+  const owner = Symbol()
+  planOwners.add(owner)
+  return () => {
+    if (planOwners.delete(owner) && !planOwners.size) clearExtractionQueries()
+  }
+}
+
+export function clearExtractionQueries(): void {
+  for (const queries of plans.values()) for (const query of queries) query.delete()
+  plans.clear()
 }
 
 /**
@@ -392,14 +420,14 @@ export async function extractAll(
 ): Promise<ExtractedFile> {
   const lang = await getLanguage(id)
   const parser = await getParser()
+  const [symbolQuery, importQuery, callQuery] = queriesFor(lang, id)
   parser.setLanguage(lang)
   const tree = parser.parse(code)
   if (!tree) throw new Error(`tree-sitter parse returned null for a ${id} source`)
   try {
     const diagnostic = parseDiagnostic(tree.rootNode)
     const drafts: SymbolDraft[] = []
-    const symbolQuery = new Query(lang, QUERIES[id])
-    try {
+    {
       const captures = symbolQuery.captures(tree.rootNode)
       for (const cap of captures) {
         const def = CAPTURE_KINDS[cap.name]
@@ -427,8 +455,6 @@ export async function extractAll(
           node,
         })
       }
-    } finally {
-      symbolQuery.delete()
     }
 
     const dedupedDrafts = dedupeDrafts(drafts)
@@ -437,21 +463,22 @@ export async function extractAll(
     dedupedDrafts.forEach((draft, index) => symbolByNodeId.set(draft.node.id, symbols[index]))
 
     const importDetails: ImportInfo[] = []
-    const importQuery = new Query(lang, IMPORT_QUERIES[id])
-    try {
+    {
       for (const cap of importQuery.captures(tree.rootNode)) {
         if (id === 'arkts' && !reliableArktsNode(cap.node)) continue
         for (const info of importInfoFor(id, cap.node)) importDetails.push(info)
       }
-    } finally {
-      importQuery.delete()
+    }
+    if (id === 'typescript' || id === 'tsx' || id === 'javascript') {
+      recordModuleExports(tree.rootNode, symbols, dedupedDrafts, importDetails, /\.(?:cjs|cts)$/i.test(file))
     }
     const imports = importDetails.map((info) => info.specifier)
 
     const calls: CallInfo[] = []
-    const callQuery = new Query(lang, CALL_QUERIES[id])
-    try {
-      const seen = new Set<string>()
+    const importedNames = new Set(importDetails.filter(i => i.kind === 'import').flatMap(i => i.bindings.map(b => b.local)))
+    const scopeBindings = new Map<number, ScopeBindings>()
+    {
+      const seen = new Set<number>()
       for (const cap of callQuery.captures(tree.rootNode)) {
         if (id === 'arkts' && (!reliableArktsNode(cap.node) || isArkuiModifier(cap.node) || isArktsMetadataCall(cap.node))) continue
         const name = cap.node.text.trim()
@@ -460,15 +487,17 @@ export async function extractAll(
         const callable = enclosingCallableNode(id, cap.node)
         const from = callable ? callableNameOf(id, callable) : ''
         const fromId = callable ? nearestDraftId(callable, symbolByNodeId) : null
-        const key = `${from}|${name}|${line}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        calls.push({ name, line, from, fromId, qualifier: qualifierOf(cap.node),
+        const offset = cap.node.startIndex
+        if (seen.has(offset)) continue
+        seen.add(offset)
+        const qualifier = qualifierOf(cap.node)
+        const referenceName = qualifier ?? name
+        const shadowedImport = (id === 'typescript' || id === 'tsx' || id === 'javascript') &&
+          importedNames.has(referenceName) && shadowsImport(cap.node, referenceName, scopeBindings, qualifier === null)
+        calls.push({ name, line, offset, from, fromId, qualifier, ...(shadowedImport ? { shadowedImport: true as const } : {}),
           ...(id === 'arkts' && isArkuiCall(cap.node) ? { context: 'arkui' as const } : {}),
         })
       }
-    } finally {
-      callQuery.delete()
     }
     calls.sort((a, b) => a.line - b.line || a.name.localeCompare(b.name))
 
@@ -1002,6 +1031,45 @@ function qualifierOf(node: Node): string | null {
   return text ? text : null
 }
 
+/** Inspect binding patterns, never type annotations, default expressions or
+ * object property keys. A lexically shadowed import is not a static callee. */
+function collectBindings(n: Node | null, names: Set<string>): void {
+  if (!n) return
+  switch (n.type) {
+    case 'identifier': case 'shorthand_property_identifier_pattern': names.add(n.text); break
+    case 'required_parameter': case 'optional_parameter': collectBindings(n.childForFieldName('pattern'), names); break
+    case 'assignment_pattern': case 'object_assignment_pattern': collectBindings(n.childForFieldName('left'), names); break
+    case 'pair_pattern': collectBindings(n.childForFieldName('value'), names); break
+    case 'formal_parameters': case 'object_pattern': case 'array_pattern': case 'rest_pattern':
+      for (const child of n.namedChildren) collectBindings(child, names)
+  }
+}
+
+type ScopeBindings = { values: Set<string>; functions: Set<string> }
+function shadowsImport(node: Node, name: string, cache: Map<number, ScopeBindings>, bare: boolean): boolean {
+  for (let n = node.parent; n && n.type !== 'program'; n = n.parent) {
+    if (!TS_CALLABLE_NODES.has(n.type) && n.type !== 'statement_block' && n.type !== 'catch_clause') continue
+    let scope = cache.get(n.id)
+    if (!scope) {
+      scope = { values: new Set(), functions: new Set() }
+      collectBindings(n.childForFieldName('parameters') ?? n.childForFieldName('parameter'), scope.values)
+      if (n.type === 'statement_block') for (const stmt of n.namedChildren) {
+        if (stmt?.type === 'function_declaration' || stmt?.type === 'generator_function_declaration') {
+          collectBindings(stmt.childForFieldName('name'), scope.functions)
+        } else if (stmt?.type === 'lexical_declaration' || stmt?.type === 'variable_declaration') {
+          for (const decl of stmt.namedChildren) if (decl?.type === 'variable_declarator') collectBindings(decl.childForFieldName('name'), scope.values)
+        }
+      }
+      cache.set(n.id, scope)
+    }
+    if (scope.values.has(name)) return true
+    // A nearer known function owns a bare call, even if an outer parameter
+    // shadows the import. A property of that function is NOT an imported namespace.
+    if (scope.functions.has(name)) return !bare
+  }
+  return false
+}
+
 /** Structured import sites for a captured import/include/use statement. */
 function importInfoFor(id: LanguageId, node: Node): ImportInfo[] {
   const line = node.startPosition.row + 1
@@ -1057,9 +1125,7 @@ function importClauseBindings(node: Node): ImportBinding[] {
   return bindings
 }
 
-function tsJsReexport(node: Node, line: number): ImportInfo[] {
-  const specifier = stripQuotes(node.childForFieldName('source')?.text)
-  if (!specifier) return []
+function clauseBindings(node: Node): ImportBinding[] {
   const bindings: ImportBinding[] = []
   const clause = node.namedChildren.find((child) => child?.type === 'export_clause')
   for (const spec of clause?.namedChildren ?? []) {
@@ -1069,6 +1135,89 @@ function tsJsReexport(node: Node, line: number): ImportInfo[] {
     const alias = spec.childForFieldName('alias')?.text.trim()
     bindings.push({ imported, local: alias ?? imported, kind: 'named' })
   }
+  return bindings
+}
+
+/** Resolve local export names against the module's declarations or its imports,
+ * not all names found by a recursive syntax-tree query. */
+function recordModuleExports(root: Node, symbols: SymbolInfo[], drafts: SymbolDraft[], imports: ImportInfo[], commonJs: boolean): void {
+  const byLocal = new Map<string, SymbolInfo[]>()
+  for (const [i, symbol] of symbols.entries()) {
+    if (symbol.scope.length) continue
+    let wrapper = drafts[i]!.node.parent
+    if (wrapper?.type === 'lexical_declaration' || wrapper?.type === 'variable_declaration') wrapper = wrapper.parent
+    if (wrapper?.type === 'ambient_declaration') wrapper = wrapper.parent
+    // A block-scoped function is not a top-level local export binding.
+    if (wrapper?.type !== 'program' && !(wrapper?.type === 'export_statement' && wrapper.parent?.type === 'program')) continue
+    const list = byLocal.get(symbol.name)
+    if (list) list.push(symbol)
+    else byLocal.set(symbol.name, [symbol])
+    if (!symbol.exported) continue
+    symbol.exportNames = [wrapper?.children.some(n => n?.type === 'default') ? 'default' : symbol.name]
+  }
+  // Only an explicit CommonJS extension identifies this binding without
+  // consulting package.json. Accept direct static assignments only; a
+  // replacement of the exports object invalidates this deliberately small model.
+  const commonBindings = new Map<string, string>()
+  if (commonJs && !byLocal.has('exports') && !byLocal.has('module')) {
+    for (const stmt of root.namedChildren) {
+      const expr = stmt?.type === 'expression_statement' ? stmt.firstNamedChild : null
+      if (expr?.type !== 'assignment_expression' && expr?.type !== 'augmented_assignment_expression') continue
+      const lhs = expr.childForFieldName('left')
+      const receiver = lhs?.childForFieldName('object')?.text.replace(/\s/g, '')
+      const prop = lhs?.childForFieldName('property')
+      if ((lhs?.type === 'identifier' && lhs.text === 'exports') || (receiver === 'module' && prop?.text === 'exports')) {
+        commonBindings.clear()
+        break
+      }
+      if (receiver !== 'exports' && receiver !== 'module.exports') continue
+      if (lhs?.type !== 'member_expression' || prop?.type !== 'property_identifier') {
+        commonBindings.clear()
+        break
+      }
+      const rhs = expr.childForFieldName('right')
+      if (expr.type === 'assignment_expression' && rhs?.type === 'identifier') commonBindings.set(prop.text, rhs.text)
+      else commonBindings.delete(prop.text)
+    }
+  }
+  for (const [exposed, local] of commonBindings) {
+    for (const symbol of byLocal.get(local) ?? []) {
+      symbol.exported = true
+      ;(symbol.exportNames ??= []).push(exposed)
+    }
+  }
+  for (const stmt of root.namedChildren) {
+    if (stmt?.type !== 'export_statement' || stmt.childForFieldName('source')) continue
+    const value = stmt.childForFieldName('value')
+    const bindings = value?.type === 'identifier'
+      ? [{ imported: value.text, local: 'default' }]
+      : clauseBindings(stmt)
+    for (const { imported: local, local: exposed } of bindings) {
+      if (!local) continue
+      const declarations = byLocal.get(local)
+      if (declarations) {
+        for (const symbol of declarations) {
+          symbol.exported = true
+          const names = symbol.exportNames ??= []
+          if (!names.includes(exposed)) names.push(exposed)
+        }
+      } else {
+        // import { x as y } from './m'; export { y as z } forwards m.x.
+        for (const info of imports.filter(row => row.kind === 'import')) {
+          for (const binding of info.bindings.filter(b => b.local === local)) {
+            imports.push({ specifier: info.specifier, line: stmt.startPosition.row + 1,
+              kind: 'reexport', bindings: [{ ...binding, local: exposed }] })
+          }
+        }
+      }
+    }
+  }
+}
+
+function tsJsReexport(node: Node, line: number): ImportInfo[] {
+  const specifier = stripQuotes(node.childForFieldName('source')?.text)
+  if (!specifier) return []
+  const bindings = clauseBindings(node)
   const namespaceExport = node.namedChildren.find((child) => child?.type === 'namespace_export')
   const local = namespaceExport?.namedChildren.find((c) => c?.type === 'identifier')?.text.trim()
   if (local) bindings.push({ imported: '*', local, kind: 'namespace' })

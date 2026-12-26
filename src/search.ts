@@ -1,7 +1,7 @@
 /** Pure search / filter logic over a RepoIndex — unit-testable, no IO. */
 
 import type { RepoIndex, SymbolInfo, SymbolKind } from './types.js'
-import { callerCounts } from './refgraph.js'
+import { countsForQuery } from './refgraph.js'
 
 export interface SymbolFilter {
   query?: string
@@ -43,7 +43,7 @@ export function searchSymbols(
   index: RepoIndex,
   filter: SymbolFilter,
   limit = 50,
-  refs: Map<string, number> = callerCounts(index),
+  refs: Map<string, number> = countsForQuery(index),
 ): RankedHit[] {
   const q = (filter.query ?? '').trim()
   const filePat = filter.file?.trim().toLowerCase()

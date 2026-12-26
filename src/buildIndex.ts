@@ -2,6 +2,8 @@
 
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { sourceDigest } from './source-version.js'
 import { loadResolutionConfig } from './alias.js'
 import { extractAll, languageForFile } from './extract.js'
 import { scanRepoWithConfigs, DEFAULT_EXCLUDED_DIRS } from './scan.js'
@@ -14,94 +16,76 @@ import {
   repoCachePath,
   saveIndex,
 } from './store.js'
-import type { IndexOptions, IndexedFile, RepoIndex, SymbolInfo } from './types.js'
+import type { IndexOptions, IndexedFile, RepoIndex } from './types.js'
 import { REPO_INDEX_SCHEMA_VERSION } from './types.js'
 
-/**
- * Full build: scan + extract every supported file. Existing per-file
- * extraction is reused when `previous` holds an identical mtime for the
- * same rel path (incremental refresh), so touched files alone re-parse.
- */
+// Only record revisions verified by this process; persisted rows start untrusted.
+const observedRevisions = new WeakMap<IndexedFile, string>()
+
+/** Refresh a source snapshot without treating an mtime or watcher silence as proof. */
 export async function buildIndex(
-  root: string,
-  options: IndexOptions = {},
-  previous: RepoIndex | null = null,
+  root: string, options: IndexOptions = {}, previous: RepoIndex | null = null,
   forcePaths: ReadonlySet<string> = new Set(),
 ): Promise<RepoIndex> {
-  // Public callers may supply a previous index directly, bypassing loadIndex.
-  // Never reuse extraction from an incompatible cache generation.
-  if (previous?.schemaVersion !== REPO_INDEX_SCHEMA_VERSION) previous = null
+  return refreshIndex(root, options, previous, forcePaths, false)
+}
+
+async function refreshIndex(
+  root: string, options: IndexOptions, previous: RepoIndex | null,
+  forcePaths: ReadonlySet<string>, normalized: boolean,
+): Promise<RepoIndex> {
+  if (previous?.schemaVersion !== REPO_INDEX_SCHEMA_VERSION || cacheKeyForRoot(previous.root) !== cacheKeyForRoot(root)) previous = null
   const { files: scanned, configFiles } = await scanRepoWithConfigs(root, options)
   const resolution = await loadResolutionConfig(root, configFiles, previous?.resolution, forcePaths, scanned)
-
-  // Index stale/current state from the previous run by rel path.
-  const prevByPath = new Map((previous?.files ?? []).map((f) => [f.path, f]))
-  const prevMtime = new Map((previous?.files ?? []).map((f) => [f.path, f.mtimeMs]))
-
+  const prevByPath = new Map(previous?.files.map(f => [f.path, f]))
   const files: IndexedFile[] = []
-  const BATCH = 8
+  const BATCH = 16
   for (let i = 0; i < scanned.length; i += BATCH) {
-    const batch = scanned.slice(i, i + BATCH)
-    const rows = await Promise.all(
-      batch.map(async (f) => {
-        const lang = languageForFile(f.abs)
-        if (!lang) return null
-        const cached = prevByPath.get(f.rel)
-        if (
-          cached &&
-          prevMtime.get(f.rel) === f.mtimeMs &&
-          cached.lang === lang &&
-          cached.diagnostic?.status !== 'failed' &&
-          !forcePaths.has(f.rel) &&
-          !forcePaths.has('*')
-        ) {
-          return {
-            ...cached,
-            mtimeMs: f.mtimeMs,
-            symbols: cached.symbols.map((symbol) => ({ ...symbol, file: f.rel })),
-          }
-        }
-        let code: string
-        try {
-          code = await readFile(f.abs, 'utf8')
-        } catch {
-          return { path: f.rel, lang, mtimeMs: f.mtimeMs, symbols: [], imports: [], importDetails: [], calls: [],
-            diagnostic: { status: 'failed', errorCount: 0, missingCount: 0, issues: [], reason: 'source-unavailable' } } satisfies IndexedFile
-        }
-        let extracted
-        try { extracted = await extractAll(code, lang, f.rel) }
-        catch {
-          return { path: f.rel, lang, mtimeMs: f.mtimeMs, symbols: [], imports: [], importDetails: [], calls: [],
-            diagnostic: { status: 'failed', errorCount: 0, missingCount: 0, issues: [], reason: 'parser-failed' } } satisfies IndexedFile
-        }
-        const { symbols, imports, importDetails, calls, diagnostic } = extracted
-        // Backfill the repo-relative path: the extractor is file-agnostic and
-        // leaves SymbolInfo.file empty, but search/render depend on it.
-        return {
-          path: f.rel,
-          lang,
-          mtimeMs: f.mtimeMs,
-          symbols: symbols.map((s) => ({ ...s, file: f.rel })),
-          imports,
-          importDetails,
-          calls,
-          diagnostic,
-        } satisfies IndexedFile
-      }),
-    )
-    for (const f of rows) {
-      if (f) files.push(f)
-    }
-  }
+    const rows = await Promise.all(scanned.slice(i, i + BATCH).map(async f => {
+      const lang = languageForFile(f.abs)
+      if (!lang) return null
+      const cached = prevByPath.get(f.rel)
+      const canReuse = cached && cached.lang === lang && cached.diagnostic?.status !== 'failed' &&
+        !forcePaths.has(f.rel) && !forcePaths.has('*')
+      const needsHealing = canReuse && !normalized && cached.symbols.some(s => s.file !== f.rel)
+      if (canReuse && !needsHealing && f.stableRevision && observedRevisions.get(cached) === f.stableRevision) {
+        return cached
+      }
+      let bytes: Buffer
+      try { bytes = await readFile(f.abs) }
+      catch { return failed('source-unavailable') }
+      const digest = sourceDigest(bytes)
+      if (canReuse && cached.sourceDigest === digest) {
+        // Public direct callers may supply old records whose SymbolInfo.file needs backfilling.
+        const same = !needsHealing && cached.mtimeMs === f.mtimeMs ? cached : { ...cached, mtimeMs: f.mtimeMs,
+          ...(needsHealing ? { symbols: cached.symbols.map(s => ({ ...s, file: f.rel })) } : {}) }
+        if (f.stableRevision) observedRevisions.set(same, f.stableRevision)
+        return same
+      }
+      try {
+        const result = await extractAll(bytes.toString('utf8'), lang, f.rel)
+        const row = { ...result, path: f.rel, mtimeMs: f.mtimeMs, lang, sourceDigest: digest,
+          symbols: result.symbols.map(s => ({ ...s, file: f.rel })) }
+        // A forced parse can legitimately produce the identical result. Only compare a
+        // row we actually re-parsed, never every symbol on the normal hot path.
+        const stable = cached?.sourceDigest === digest && isDeepStrictEqual(cached, row) ? cached : row
+        if (f.stableRevision) observedRevisions.set(stable, f.stableRevision)
+        return stable
+      } catch { return failed('parser-failed') }
 
-  return {
-    schemaVersion: REPO_INDEX_SCHEMA_VERSION,
-    root,
-    generatedAt: Date.now(),
-    files,
-    excludedDirs: [...DEFAULT_EXCLUDED_DIRS, ...(options.excludeDirs ?? [])],
-    ...(resolution ? { resolution } : {}),
+      function failed(reason: 'source-unavailable' | 'parser-failed'): IndexedFile {
+        return { path: f.rel, mtimeMs: f.mtimeMs, lang: lang!, symbols: [], calls: [], imports: [], importDetails: [],
+          diagnostic: { status: 'failed', errorCount: 0, missingCount: 0, issues: [], reason } }
+      }
+    }))
+    for (const file of rows) if (file) files.push(file)
   }
+  const excludedDirs = [...DEFAULT_EXCLUDED_DIRS, ...(options.excludeDirs ?? [])]
+  if (previous && previous.resolution === resolution && previous.files.length === files.length &&
+      files.every((f, i) => f === previous.files[i]) && excludedDirs.length === previous.excludedDirs.length &&
+      excludedDirs.every((s, i) => s === previous.excludedDirs[i])) return previous
+  return { schemaVersion: REPO_INDEX_SCHEMA_VERSION, root, generatedAt: Date.now(), files, excludedDirs,
+    ...(resolution ? { resolution } : {}) }
 }
 
 /** Convenience wrapper: evolve an on-disk cache if `root` exists. */
@@ -110,9 +94,10 @@ export async function buildIndexWithCache(
   options: IndexOptions = {},
   cacheDir?: string,
   forcePaths: ReadonlySet<string> = new Set(),
+  memorySnapshot?: RepoIndex | null,
 ): Promise<RepoIndex> {
   const cachePath = defaultCachePath(root, cacheDir)
-  let prev = await loadIndex(cachePath)
+  let prev = memorySnapshot ?? await loadIndex(cachePath)
   let loadedLegacy = false
   if (!prev) {
     const oldPath = legacyCachePath(root, cacheDir)
@@ -136,108 +121,11 @@ export async function buildIndexWithCache(
       }
     }
   }
-  const reusable = prev && cacheKeyForRoot(prev.root) === cacheKeyForRoot(root) ? prev : null
-  const fresh = await buildIndex(root, options, reusable, forcePaths)
-  if (prev && indexesEqual(prev, fresh)) {
-    if (loadedLegacy) await saveIndex(cachePath, fresh)
-    return loadedLegacy ? fresh : prev
+  const fresh = await refreshIndex(root, options, prev, forcePaths, true)
+  if (fresh !== prev || loadedLegacy || (memorySnapshot && !(await stat(cachePath).catch(() => null))?.isFile())) {
+    await saveIndex(cachePath, fresh)
   }
-  await saveIndex(cachePath, fresh)
   return fresh
-}
-
-function indexesEqual(left: RepoIndex, right: RepoIndex): boolean {
-  if (left.schemaVersion !== right.schemaVersion) return false
-  if (cacheKeyForRoot(left.root) !== cacheKeyForRoot(right.root)) return false
-  if (left.files.length !== right.files.length) return false
-  if (left.excludedDirs.length !== right.excludedDirs.length) return false
-  if (left.excludedDirs.some((value, index) => value !== right.excludedDirs[index])) return false
-  if (JSON.stringify(left.resolution ?? null) !== JSON.stringify(right.resolution ?? null)) return false
-
-  return left.files.every((file, fileIndex) => {
-    const other = right.files[fileIndex]
-    if (!other || file.path !== other.path || file.lang !== other.lang || file.mtimeMs !== other.mtimeMs) {
-      return false
-    }
-    if (file.symbols.length !== other.symbols.length) return false
-    if (JSON.stringify(file.diagnostic) !== JSON.stringify(other.diagnostic)) return false
-    if (!callsEqual(file.calls, other.calls)) return false
-    if (!importsEqual(file.importDetails, other.importDetails)) return false
-    return file.symbols.every((symbol, symbolIndex) => {
-      const candidate = other.symbols[symbolIndex]
-      return candidate !== undefined
-        && symbol.id === candidate.id
-        && symbol.name === candidate.name
-        && symbol.kind === candidate.kind
-        && symbol.file === candidate.file
-        && symbol.line === candidate.line
-        && symbol.endLine === candidate.endLine
-        && symbol.exported === candidate.exported
-        && symbol.signature === candidate.signature
-        && symbol.ordinal === candidate.ordinal
-        && JSON.stringify(symbol.decorators) === JSON.stringify(candidate.decorators)
-        && scopesEqual(symbol.scope, candidate.scope)
-    })
-  })
-}
-
-function scopesEqual(left: SymbolInfo['scope'], right: SymbolInfo['scope']): boolean {
-  if (left.length !== right.length) return false
-  return left.every((part, index) => {
-    const other = right[index]
-    return other !== undefined
-      && part.kind === other.kind
-      && part.name === other.name
-      && part.ordinal === other.ordinal
-  })
-}
-
-function importsEqual(
-  left: IndexedFile['importDetails'],
-  right: IndexedFile['importDetails'],
-): boolean {
-  const a = left ?? []
-  const b = right ?? []
-  if (a.length !== b.length) return false
-  return a.every((info, index) => {
-    const other = b[index]
-    if (
-      !other ||
-      info.specifier !== other.specifier ||
-      info.line !== other.line ||
-      info.kind !== other.kind ||
-      info.bindings.length !== other.bindings.length
-    ) {
-      return false
-    }
-    return info.bindings.every((binding, bindingIndex) => {
-      const candidate = other.bindings[bindingIndex]
-      return candidate !== undefined
-        && binding.imported === candidate.imported
-        && binding.local === candidate.local
-        && binding.kind === candidate.kind
-    })
-  })
-}
-
-/**
- * Calls are compared so a cache written before call-graph support is treated as
- * stale and re-persisted, instead of silently shadowing the richer fresh index.
- */
-function callsEqual(left: IndexedFile['calls'], right: IndexedFile['calls']): boolean {
-  const a = left ?? []
-  const b = right ?? []
-  if (a.length !== b.length) return false
-  return a.every((call, index) => {
-    const other = b[index]
-    return other !== undefined
-      && call.name === other.name
-      && call.line === other.line
-      && call.from === other.from
-      && call.fromId === other.fromId
-      && call.qualifier === other.qualifier
-      && call.context === other.context
-  })
 }
 
 /**

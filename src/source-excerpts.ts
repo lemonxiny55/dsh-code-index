@@ -1,5 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { sourceDigest } from './source-version.js'
 import { readGitFileAtRef } from './git-diff.js'
 import type { RepoIndex, SymbolInfo } from './types.js'
 
@@ -34,10 +35,11 @@ export function sourceReader(index: RepoIndex) {
         if (relative.startsWith('..') || path.isAbsolute(relative)) return null
         const before = await stat(target)
         if (before.size > 1_000_000 || before.mtimeMs !== indexed.mtimeMs) return null
-        const code = await readFile(target, 'utf8')
+        const bytes = await readFile(target)
+        if (!indexed.sourceDigest || sourceDigest(bytes) !== indexed.sourceDigest) return null
         const after = await stat(target)
         if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) return null
-        return code.split(/\r?\n/)
+        return bytes.toString('utf8').split(/\r?\n/)
       } catch { return null }
     })())
     return cache.get(key)!

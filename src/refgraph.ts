@@ -1,7 +1,7 @@
 /** Function-level call graph built from the cached index — pure, no IO. */
 
 import type { AliasVia } from './alias.js'
-import { resolveImportDetailed, resolveImportTargets, type ImportResolutionVia } from './repomap.js'
+import { resolveImportDetailed, type ImportResolutionVia } from './repomap.js'
 import type {
   CallInfo,
   ImportBinding,
@@ -79,6 +79,45 @@ export function formatResolutionVia(
   return undefined
 }
 
+type RefSite = { file: IndexedFile; call: CallInfo; edges: ReferenceEdge[] }
+type QueryState = {
+  names?: Map<string, SymbolInfo[]>
+  counts?: Map<string, number>
+  relations?: { graph: ReferenceGraph; sites: RefSite[] }
+  callers?: Map<string, RefSite[]>
+  callees?: Map<string, RefSite[]>
+}
+
+// Only the host registers its owned snapshots. Standalone public callers may
+// mutate a RepoIndex; never memoize their objects, or expose our internal maps.
+const snapshots = new WeakMap<RepoIndex, QueryState>()
+export function registerQuerySnapshot(index: RepoIndex): RepoIndex {
+  if (!snapshots.has(index)) snapshots.set(index, {})
+  return index
+}
+export function countsForQuery(index: RepoIndex): Map<string, number> {
+  const state = snapshots.get(index) ?? {}
+  return state.counts ??= callerCounts(index)
+}
+function relationsFor(index: RepoIndex, state: QueryState) {
+  if (!state.relations) {
+    const sites: RefSite[] = []
+    const graph = compileGraph(index, DEFAULT_MAX_CANDIDATES, state.names ??= buildSymbolTable(index),
+      (file, call, edges) => sites.push({ file, call, edges }))
+    state.relations = { graph, sites }
+  }
+  return state.relations
+}
+export function graphForQuery(index: RepoIndex): ReferenceGraph {
+  const state = snapshots.get(index)
+  return state ? relationsFor(index, state).graph : buildReferenceGraph(index)
+}
+
+function addSite(map: Map<string, RefSite[]>, name: string, site: RefSite): void {
+  const bucket = map.get(name)
+  if (bucket) bucket.push(site)
+  else map.set(name, [site])
+}
 /**
  * Resolve one symbol to its callers (call sites invoking it anywhere) and its
  * callees (calls made inside the definition, attributed by the extracted
@@ -86,75 +125,57 @@ export function formatResolutionVia(
  * path aliases and bounded barrel re-export chains resolve accurately.
  */
 export function symbolRefs(index: RepoIndex, symbol: string, limit = 200): SymbolRefs {
-  const table = buildSymbolTable(index)
-  const defs = table.get(symbol) ?? []
-  const graph = buildReferenceGraph(index)
+  const { defs, callers, callees } = queryRefs(index, symbol, limit, 'both')
+  return { defs, callers, callees }
+}
 
+export function queryRefs(index: RepoIndex, symbol: string, limit: number, direction: string) {
+  const state = snapshots.get(index) ?? {}
+  const names = state.names ??= buildSymbolTable(index)
+  const { graph, sites } = relationsFor(index, state)
   const callers: CallerHit[] = []
-  const calleeFirstLine = new Map<string, number>()
-  const calleeTargets = new Map<string, SymbolInfo[]>()
-  const calleeVia = new Map<string, string>()
-
-  const edgesBySite = new Map<string, ReferenceEdge[]>()
-  for (const edge of [...graph.outgoing.values()].flat().concat(graph.moduleLevelEdges)) {
-    const key = `${edge.callSite.file}\u0000${edge.callSite.line}\u0000${edge.name}\u0000${edge.sourceId}`
-    const rows = edgesBySite.get(key) ?? []
-    rows.push(edge)
-    edgesBySite.set(key, rows)
-  }
-
-  for (const file of index.files) {
-    for (const call of file.calls ?? []) {
-      const siteEdges =
-        edgesBySite.get(`${file.path}\u0000${call.line}\u0000${call.name}\u0000${call.fromId}`) ?? []
-      const resolved = siteEdges.map((edge) => graph.symbolsById.get(edge.targetId)!).filter(Boolean)
-      const matchedCaller = resolved.some((target) => target.name === symbol)
-      const fallbackNameMatch = defs.length === 0 && file.lang !== 'arkts' && call.name === symbol
-      if (matchedCaller || fallbackNameMatch) {
-        const edgeVia = siteEdges.find((edge) => edge.via)?.via
-        callers.push({
-          file: file.path,
-          line: call.line,
-          from: call.from,
-          ...(edgeVia ? { via: edgeVia } : {}),
-        })
+  const callees: CalleeHit[] = []
+  let callerCount = 0
+  let calleeCount = 0
+  if (direction === 'both' || direction === 'callers') {
+    if (!state.callers) {
+      state.callers = new Map()
+      for (const site of sites) {
+        // One occurrence can resolve to multiple candidates with the same name.
+        const targets = new Set(site.edges.map(edge => graph.symbolsById.get(edge.targetId)!.name))
+        if (site.file.lang !== 'arkts' && !('shadowedImport' in site.call && site.call.shadowedImport) && !names.has(site.call.name)) targets.add(site.call.name)
+        for (const name of targets) addSite(state.callers, name, site)
       }
-      if (call.from === symbol) {
-        if (!calleeFirstLine.has(call.name)) {
-          calleeFirstLine.set(call.name, call.line)
-        }
-        const targets = resolved.length > 0 ? resolved : (file.lang === 'arkts' ? [] : (table.get(call.name) ?? []))
-        calleeTargets.set(
-          call.name,
-          dedupeSymbols([...(calleeTargets.get(call.name) ?? []), ...targets]),
-        )
-        const edgeVia = siteEdges.find((edge) => edge.via)?.via
-        if (edgeVia && !calleeVia.has(call.name)) calleeVia.set(call.name, edgeVia)
-      }
+      for (const bucket of state.callers.values()) bucket.sort((a, b) =>
+        a.file.path.localeCompare(b.file.path) || a.call.line - b.call.line || a.call.from.localeCompare(b.call.from))
+    }
+    const hits = state.callers.get(symbol) ?? []
+    callerCount = hits.length
+    for (const { file, call, edges } of hits.slice(0, limit)) {
+      const via = edges.find(edge => edge.via)?.via
+      callers.push({ file: file.path, from: call.from, line: call.line, ...(via ? { via } : {}) })
     }
   }
-
-  callers.sort(
-    (a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.from.localeCompare(b.from),
-  )
-
-  const callees: CalleeHit[] = [...calleeFirstLine.entries()]
-    .map(([name, line]) => {
-      const via = calleeVia.get(name)
-      return {
-        name,
-        line,
-        targets: calleeTargets.get(name) ?? (table.get(name) ?? []),
-        ...(via ? { via } : {}),
-      }
-    })
-    .sort((a, b) => a.line - b.line || a.name.localeCompare(b.name))
-
-  return {
-    defs,
-    callers: callers.slice(0, limit),
-    callees: callees.slice(0, limit),
+  if (direction === 'both' || direction === 'callees') {
+    if (!state.callees) {
+      state.callees = new Map()
+      for (const site of sites) addSite(state.callees, site.call.from, site)
+    }
+    const groups = new Map<string, { line: number; targets: Set<SymbolInfo>; via?: string }>()
+    for (const { file, call, edges } of state.callees.get(symbol) ?? []) {
+      let group = groups.get(call.name)
+      if (!group) groups.set(call.name, group = { line: call.line, targets: new Set() })
+      const targets = edges.length ? edges.map(edge => graph.symbolsById.get(edge.targetId)!)
+        : file.lang === 'arkts' || ('shadowedImport' in call && call.shadowedImport) ? [] : names.get(call.name) ?? []
+      for (const target of targets) group.targets.add(target)
+      group.via ??= edges.find(edge => edge.via)?.via
+    }
+    calleeCount = groups.size
+    const ordered = [...groups].sort(([a, av], [b, bv]) => av.line - bv.line || a.localeCompare(b))
+    for (const [name, group] of ordered.slice(0, limit)) callees.push({ name, line: group.line,
+      targets: dedupeSymbols([...group.targets]), ...(group.via ? { via: group.via } : {}) })
   }
+  return { defs: [...(names.get(symbol) ?? [])], callers, callees, callerCount, calleeCount }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -190,7 +211,7 @@ export interface ReferenceEdge {
   /** Call's structural owner, or null for a module-level call. */
   sourceId: SymbolId | null
   targetId: SymbolId
-  callSite: { file: string; line: number }
+  callSite: { file: string; line: number; offset?: number }
   /** Callee name as written at the call site. */
   name: string
   provenance: ResolutionProvenance
@@ -231,16 +252,19 @@ export function buildReferenceGraph(
   index: RepoIndex,
   options: ReferenceGraphOptions = {},
 ): ReferenceGraph {
-  const maxCandidates = options.maxCandidatesPerCall ?? DEFAULT_MAX_CANDIDATES
+  return compileGraph(index, options.maxCandidatesPerCall ?? DEFAULT_MAX_CANDIDATES, buildSymbolTable(index))
+}
+
+function compileGraph(
+  index: RepoIndex, maxCandidates: number, symbolsByName: Map<string, SymbolInfo[]>,
+  onSite?: (file: IndexedFile, call: CallInfo, edges: ReferenceEdge[]) => void,
+): ReferenceGraph {
   const symbolsById = new Map<SymbolId, SymbolInfo>()
-  const symbolsByFile = new Map<string, SymbolInfo[]>()
   const filesByPath = new Map<string, IndexedFile>()
   for (const file of index.files) {
     filesByPath.set(file.path, file)
     for (const symbol of file.symbols) symbolsById.set(symbol.id, symbol)
-    symbolsByFile.set(file.path, file.symbols)
   }
-  const symbolsByName = buildSymbolTable(index)
   const fileSet = new Set(index.files.map((file) => file.path))
 
   const outgoing = new Map<SymbolId, ReferenceEdge[]>()
@@ -261,11 +285,11 @@ export function buildReferenceGraph(
         file,
         call,
         symbolsByName,
-        symbolsByFile,
         index.resolution,
         maxCandidates,
         recordAmbiguous,
       )
+      onSite?.(file, call, edges)
       if (edges.length === 0) continue
       if (call.fromId) {
         appendEdges(outgoing, call.fromId, edges)
@@ -296,14 +320,12 @@ export function resolveCallTargets(
 ): ReferenceEdge[] {
   const fileSet = new Set(index.files.map((f) => f.path))
   const filesByPath = new Map(index.files.map((f) => [f.path, f]))
-  const symbolsByFile = new Map(index.files.map((f) => [f.path, f.symbols]))
   return resolveCallTargetsFor(
     fileSet,
     filesByPath,
     file,
     call,
     symbolsByName,
-    symbolsByFile,
     index.resolution,
     maxCandidates,
   )
@@ -324,24 +346,46 @@ function isWildcardReexport(info: ImportInfo): boolean {
   )
 }
 
-function isExportedCandidate(def: SymbolInfo, fromFile: IndexedFile, targetPath: string): boolean {
-  if (fromFile.lang !== 'arkts' && !targetPath.endsWith('.ets')) return true
-  return def.exported && def.scope.length === 0
+function isEsmModule(file: IndexedFile): boolean {
+  return file.lang === 'typescript' || file.lang === 'tsx' || file.lang === 'javascript'
 }
 
-/**
- * Follow barrel re-exports (`export { ... } from` and `export * from`) up to
- * `MAX_REEXPORT_DEPTH = 3`, using `visited` to prevent infinite loops on cycles.
- */
+/** Only JS/TS and ArkTS enforce module export visibility here. Other
+ * languages have separate visibility conventions that must not inherit JS's. */
+function visibleFromModule(def: SymbolInfo, file: IndexedFile): boolean {
+  return (!isEsmModule(file) && file.lang !== 'arkts' && !file.path.endsWith('.ets')) ||
+    (def.exported && def.scope.length === 0)
+}
+
+// One filesByPath map belongs to one graph build. Cache per-module surfaces
+// there, never across independent mutable callers of resolveCallTargets.
+type ModuleSurface = { names: Map<string, SymbolInfo[]>; legacyDefault?: SymbolInfo[] }
+const moduleSurfaces = new WeakMap<Map<string, IndexedFile>, Map<IndexedFile, ModuleSurface>>()
+function moduleSurface(file: IndexedFile, files: Map<string, IndexedFile>): ModuleSurface {
+  let cache = moduleSurfaces.get(files)
+  if (!cache) moduleSurfaces.set(files, cache = new Map())
+  let surface = cache.get(file)
+  if (surface) return surface
+  const visible = file.symbols.filter(s => visibleFromModule(s, file))
+  const names = new Map<string, SymbolInfo[]>()
+  for (const sym of visible) for (const name of sym.exportNames ?? [sym.name]) {
+    const list = names.get(name)
+    if (list) list.push(sym)
+    else names.set(name, [sym])
+  }
+  surface = {names, legacyDefault: file.symbols.some(s => s.exportNames !== undefined) ? undefined : visible.filter(s => s.exported)}
+  cache.set(file, surface)
+  return surface
+}
+
+/** Resolve the requested *export spelling* at each hop. Only unconstrained
+ * star exports follow the same name; named forwarding can change it. */
 function resolveExportedSymbols(
   modulePath: string,
   wantedName: string,
   isDefault: boolean,
-  fromFile: IndexedFile,
   fileSet: Set<string>,
   filesByPath: Map<string, IndexedFile>,
-  symbolsByName: Map<string, SymbolInfo[]>,
-  symbolsByFile: Map<string, SymbolInfo[]>,
   resolution: ResolutionConfig | undefined,
   depth: number,
   visited: Set<string>,
@@ -349,185 +393,45 @@ function resolveExportedSymbols(
   inheritedAmbiguous: boolean,
   onAmbiguous?: (hit: AmbiguousAliasHit) => void,
 ): ExportedMatch[] {
-  const visitKey = `${modulePath}\u0000${isDefault ? '<default>' : wantedName}`
+  const moduleFile = filesByPath.get(modulePath)
+  if (!moduleFile) return []
+  const name = isDefault ? 'default' : wantedName
+  const visitKey = `${modulePath}\u0000${name}`
   if (visited.has(visitKey)) return []
   visited.add(visitKey)
-
   try {
-    // Direct definitions in `modulePath`
-    const directMatches: ExportedMatch[] = []
-    if (isDefault) {
-      const moduleSymbols = symbolsByFile.get(modulePath) ?? []
-      const nameMatches = moduleSymbols.filter(
-        (s) => s.name === wantedName && isExportedCandidate(s, fromFile, modulePath),
-      )
-      for (const symbol of nameMatches) {
-        directMatches.push({
-          symbol,
-          reexportDepth: depth,
-          exactEligible: false,
-          ambiguousAlias: inheritedAmbiguous,
-          aliasVia: inheritedAliasVia,
-        })
-      }
-      if (directMatches.length > 0) return directMatches
-    } else {
-      for (const def of symbolsByName.get(wantedName) ?? []) {
-        if (def.file === modulePath && isExportedCandidate(def, fromFile, modulePath)) {
-          directMatches.push({
-            symbol: def,
-            reexportDepth: depth,
-            exactEligible: !inheritedAmbiguous,
-            ambiguousAlias: inheritedAmbiguous,
-            aliasVia: inheritedAliasVia,
-          })
-        }
-      }
-      if (directMatches.length > 0) return directMatches
-    }
-
-    // Stop traversing once hard re-export depth cap is reached.
-    if (depth >= MAX_REEXPORT_DEPTH) {
-      if (isDefault) {
-        const moduleSymbols = symbolsByFile.get(modulePath) ?? []
-        return moduleSymbols.filter((s) => s.exported).map((symbol) => ({
-          symbol,
-          reexportDepth: depth,
-          exactEligible: false,
-          ambiguousAlias: inheritedAmbiguous,
-          aliasVia: inheritedAliasVia,
-        }))
-      }
-      return []
-    }
-
-    const moduleFile = filesByPath.get(modulePath)
-    if (!moduleFile) return []
-    const reexports = (moduleFile.importDetails ?? []).filter((info) => info.kind === 'reexport')
-    if (reexports.length === 0) {
-      if (isDefault) {
-        const moduleSymbols = symbolsByFile.get(modulePath) ?? []
-        return moduleSymbols.filter((s) => s.exported).map((symbol) => ({
-          symbol,
-          reexportDepth: depth,
-          exactEligible: false,
-          ambiguousAlias: inheritedAmbiguous,
-          aliasVia: inheritedAliasVia,
-        }))
-      }
-      return []
-    }
-
-    const targetName = isDefault ? 'default' : wantedName
-    const namedHits: ExportedMatch[] = []
-
-    // Named re-exports: `export { a as b } from ...`, `export { default as Foo } from ...`, `export { x as default } from ...`
-    for (const re of reexports) {
-      if (isWildcardReexport(re)) continue
-      for (const binding of re.bindings) {
-        if (binding.local !== targetName) continue
-        if (!binding.imported || binding.imported === '*') continue
-        const nextIsDefault = binding.imported === 'default'
-        const nextWanted = nextIsDefault ? wantedName : binding.imported
-
-        const resolved = resolveImportDetailed(re.specifier, modulePath, fileSet, resolution)
-        const targets = resolved.targets ?? (resolved.target ? [resolved.target] : [])
-        if (targets.length === 0) continue
-
-        if (resolved.ambiguous) {
-          onAmbiguous?.({
-            file: modulePath,
-            specifier: re.specifier,
-            candidates: targets,
-            via: toAliasVia(resolved.via),
-          })
-        }
-
-        const hopAlias = inheritedAliasVia ?? toAliasVia(resolved.via)
-        const hopAmbiguous = inheritedAmbiguous || Boolean(resolved.ambiguous)
-        const hopExactOk = !resolved.suffixSkipped && !resolved.ambiguous && !nextIsDefault
-
-        for (const nextModule of targets) {
-          const nested = resolveExportedSymbols(
-            nextModule,
-            nextWanted,
-            nextIsDefault,
-            fromFile,
-            fileSet,
-            filesByPath,
-            symbolsByName,
-            symbolsByFile,
-            resolution,
-            depth + 1,
-            visited,
-            hopAlias,
-            hopAmbiguous,
-            onAmbiguous,
-          )
-          for (const hit of nested) {
-            namedHits.push({
-              ...hit,
-              exactEligible: hit.exactEligible && hopExactOk,
-            })
+    const surface = moduleSurface(moduleFile, filesByPath)
+    // Legacy in-memory fixtures and other languages may not carry JS export spellings.
+    const direct = surface.names.get(name) ?? (isDefault && surface.legacyDefault
+      ? surface.names.get(wantedName) : undefined) ?? []
+    const matches = (defs: SymbolInfo[], exact: boolean): ExportedMatch[] => defs.map(symbol => ({
+      symbol, reexportDepth: depth, exactEligible: exact && !inheritedAmbiguous,
+      ambiguousAlias: inheritedAmbiguous, aliasVia: inheritedAliasVia,
+    }))
+    if (direct.length) return matches(direct, !isDefault)
+    if (depth < MAX_REEXPORT_DEPTH) {
+      const reexports = (moduleFile.importDetails ?? []).filter(r => r.kind === 'reexport')
+      const named = reexports.flatMap(r => r.bindings.filter(b => b.local === name && b.imported && b.imported !== '*')
+        .map(b => ({ re: r, imported: b.imported!, wildcard: false })))
+      const hops = named.length || isDefault ? named : reexports.filter(isWildcardReexport)
+        .map(re => ({ re, imported: name, wildcard: true }))
+      const found: ExportedMatch[] = []
+      for (const { re, imported, wildcard } of hops) {
+        const next = resolveImportDetailed(re.specifier, modulePath, fileSet, resolution)
+        const targets = next.targets ?? (next.target ? [next.target] : [])
+        if (next.ambiguous) onAmbiguous?.({ file: modulePath, specifier: re.specifier, candidates: targets, via: toAliasVia(next.via) })
+        const nextDefault = imported === 'default'
+        for (const target of targets) {
+          for (const hit of resolveExportedSymbols(target, nextDefault ? wantedName : imported, nextDefault,
+            fileSet, filesByPath, resolution, depth + 1, visited,
+            inheritedAliasVia ?? toAliasVia(next.via), inheritedAmbiguous || Boolean(next.ambiguous), onAmbiguous)) {
+            found.push({ ...hit, exactEligible: hit.exactEligible && !wildcard && !next.suffixSkipped && !nextDefault })
           }
         }
       }
+      if (found.length || named.length) return found
     }
-    if (namedHits.length > 0) return namedHits
-
-    // Wildcard re-exports (`export * from ...`): never forward `default` and never claim `exact`.
-    if (isDefault) {
-      const moduleSymbols = symbolsByFile.get(modulePath) ?? []
-      return moduleSymbols.filter((s) => s.exported).map((symbol) => ({
-        symbol,
-        reexportDepth: depth,
-        exactEligible: false,
-        ambiguousAlias: inheritedAmbiguous,
-        aliasVia: inheritedAliasVia,
-      }))
-    }
-    const wildcardHits: ExportedMatch[] = []
-    for (const re of reexports) {
-      if (!isWildcardReexport(re)) continue
-      const resolved = resolveImportDetailed(re.specifier, modulePath, fileSet, resolution)
-      const targets = resolved.targets ?? (resolved.target ? [resolved.target] : [])
-      if (targets.length === 0) continue
-      if (resolved.ambiguous) {
-        onAmbiguous?.({
-          file: modulePath,
-          specifier: re.specifier,
-          candidates: targets,
-          via: toAliasVia(resolved.via),
-        })
-      }
-      const hopAlias = inheritedAliasVia ?? toAliasVia(resolved.via)
-      const hopAmbiguous = inheritedAmbiguous || Boolean(resolved.ambiguous)
-      for (const nextModule of targets) {
-        const nested = resolveExportedSymbols(
-          nextModule,
-          wantedName,
-          false,
-          fromFile,
-          fileSet,
-          filesByPath,
-          symbolsByName,
-          symbolsByFile,
-          resolution,
-          depth + 1,
-          visited,
-          hopAlias,
-          hopAmbiguous,
-          onAmbiguous,
-        )
-        for (const hit of nested) {
-          wildcardHits.push({
-            ...hit,
-            exactEligible: false, // wildcard barrel traversal always stays import-scoped
-          })
-        }
-      }
-    }
-    return wildcardHits
+    return isDefault && surface.legacyDefault ? matches(surface.legacyDefault, false) : []
   } finally {
     visited.delete(visitKey)
   }
@@ -602,11 +506,11 @@ function resolveCallTargetsFor(
   file: IndexedFile,
   call: CallInfo,
   symbolsByName: Map<string, SymbolInfo[]>,
-  symbolsByFile: Map<string, SymbolInfo[]>,
   resolution: ResolutionConfig | undefined,
   maxCandidates: number,
   onAmbiguous?: (hit: AmbiguousAliasHit) => void,
 ): ReferenceEdge[] {
+  if (call.shadowedImport) return []
   const named = symbolsByName.get(call.name) ?? []
   const qualified = call.qualifier !== null
   // Re-exports do not bind names in this module; only genuine imports can
@@ -674,11 +578,8 @@ function resolveCallTargetsFor(
             target,
             wantedName,
             isDefault,
-            file,
             fileSet,
             filesByPath,
-            symbolsByName,
-            symbolsByFile,
             resolution,
             0,
             new Set(),
@@ -769,7 +670,7 @@ function resolveCallTargetsFor(
         if (!prev || meta.depth < prev.depth) moduleEntries.set(modPath, meta)
       }
     }
-    const imported = named.filter((s) => moduleEntries.has(s.file))
+    const imported = named.filter((s) => moduleEntries.has(s.file) && visibleFromModule(s, filesByPath.get(s.file)!))
     if (imported.length > 0) {
       const viaById = new Map<SymbolId, { via?: string; ambiguousAlias?: boolean }>()
       for (const sym of imported) {
@@ -795,10 +696,7 @@ function resolveCallTargetsFor(
   // Tier 3 — `ns.foo()` where `ns` is a namespace/package import.
   if (qualified) {
     const qualifier = call.qualifier!
-    const matchedModules = new Map<
-      string,
-      { depth: number; aliasVia?: AliasVia; ambiguousAlias: boolean }
-    >()
+    const namespaceHits: ExportedMatch[] = []
     for (const info of imports) {
       const namespaceBound = info.bindings.some(
         (b) => (b.kind === 'namespace' || b.kind === 'package') && b.local === qualifier,
@@ -825,83 +723,41 @@ function resolveCallTargetsFor(
       const initialAlias = toAliasVia(resolved.via)
       const initialAmbiguous = Boolean(resolved.ambiguous)
 
+      const starts: Array<{ path: string; depth: number; alias?: AliasVia; ambiguous: boolean }> = []
       if (reexportNamespaceBound) {
-        const namedBinding = info.bindings.find(
-          (b) => b.kind === 'named' && b.local === qualifier,
-        )!
-        const startTargets: string[] = []
-        let depthBump = 0
-        for (const barrelPath of targets) {
-          const barrelFile = filesByPath.get(barrelPath)
-          for (const re of barrelFile?.importDetails ?? []) {
-            if (re.kind !== 'reexport') continue
-            const nsRe = re.bindings.find(
-              (b) => b.kind === 'namespace' && b.local === namedBinding.imported,
-            )
-            if (!nsRe) continue
-            for (const next of resolveImportTargets(re.specifier, barrelPath, fileSet, resolution)) {
-              startTargets.push(next)
-              depthBump = 1
-            }
+        const binding = info.bindings.find(b => b.kind === 'named' && b.local === qualifier)!
+        for (const barrel of targets) {
+          for (const re of filesByPath.get(barrel)?.importDetails ?? []) {
+            if (re.kind !== 'reexport' || !re.bindings.some(b => b.kind === 'namespace' && b.local === binding.imported)) continue
+            const next = resolveImportDetailed(re.specifier, barrel, fileSet, resolution)
+            const paths = next.targets ?? (next.target ? [next.target] : [])
+            if (next.ambiguous) onAmbiguous?.({ file: barrel, specifier: re.specifier, candidates: paths, via: toAliasVia(next.via) })
+            for (const path of paths) starts.push({path, depth: 1, alias: initialAlias ?? toAliasVia(next.via), ambiguous: initialAmbiguous || Boolean(next.ambiguous)})
           }
         }
-        if (startTargets.length === 0) continue
-        const closure = resolveReexportModuleClosure(
-          startTargets,
-          fileSet,
-          filesByPath,
-          resolution,
-          initialAlias,
-          initialAmbiguous,
-          onAmbiguous,
-        )
-        for (const [modPath, meta] of closure) {
-          if (modPath === file.path) continue
-          const prev = matchedModules.get(modPath)
-          const totalDepth = Math.min(MAX_REEXPORT_DEPTH, meta.depth + depthBump)
-          if (!prev || totalDepth < prev.depth) {
-            matchedModules.set(modPath, { ...meta, depth: totalDepth })
-          }
-        }
-        continue
+      } else {
+        for (const path of targets) starts.push({path, depth: 0, alias: initialAlias, ambiguous: initialAmbiguous})
       }
-
-      const closure = resolveReexportModuleClosure(
-        targets,
-        fileSet,
-        filesByPath,
-        resolution,
-        initialAlias,
-        initialAmbiguous,
-        onAmbiguous,
-      )
-      for (const [modPath, meta] of closure) {
-        if (modPath === file.path) continue
-        const prev = matchedModules.get(modPath)
-        if (!prev || meta.depth < prev.depth) matchedModules.set(modPath, meta)
+      for (const start of starts) {
+        namespaceHits.push(...resolveExportedSymbols(start.path, call.name, call.name === 'default',
+          fileSet, filesByPath, resolution, start.depth, new Set(), start.alias, start.ambiguous, onAmbiguous))
       }
     }
-
-    const qualifiedTargets = named.filter((s) => matchedModules.has(s.file))
-    if (qualifiedTargets.length > 0) {
-      const viaById = new Map<SymbolId, { via?: string; ambiguousAlias?: boolean }>()
-      for (const sym of qualifiedTargets) {
-        const meta = matchedModules.get(sym.file)!
-        const via = formatResolutionVia(meta.aliasVia, meta.depth)
-        viaById.set(sym.id, {
+    if (namespaceHits.length) {
+      const bestById = new Map<SymbolId, ExportedMatch>()
+      for (const hit of namespaceHits) {
+        const prev = bestById.get(hit.symbol.id)
+        if (!prev || hit.reexportDepth < prev.reexportDepth) bestById.set(hit.symbol.id, hit)
+      }
+      const meta = new Map<SymbolId, { via?: string; ambiguousAlias?: boolean }>()
+      for (const [id, hit] of bestById) {
+        const via = formatResolutionVia(hit.aliasVia, hit.reexportDepth)
+        meta.set(id, {
           ...(via ? { via } : {}),
-          ...(meta.ambiguousAlias ? { ambiguousAlias: true } : {}),
+          ...(hit.ambiguousAlias ? { ambiguousAlias: true } : {}),
         })
       }
-      return toEdgesWithMeta(
-        qualifiedTargets,
-        call,
-        file.path,
-        'namespace-import',
-        'import-scoped',
-        maxCandidates,
-        viaById,
-      )
+      return toEdgesWithMeta(namespaceHits.map(h => h.symbol), call, file.path, 'namespace-import', 'import-scoped', maxCandidates, meta)
     }
   }
 
@@ -941,7 +797,7 @@ function toEdgesWithMeta(
     return {
       sourceId: call.fromId,
       targetId: target.id,
-      callSite: { file: filePath, line: call.line },
+      callSite: { file: filePath, line: call.line, ...(call.offset === undefined ? {} : { offset: call.offset }) },
       name: call.name,
       provenance,
       resolution,

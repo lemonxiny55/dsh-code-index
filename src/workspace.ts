@@ -328,14 +328,16 @@ export async function loadWorkspacePackages(
   ohNameByDir: ReadonlyMap<string, string>,
   pkgWorkspacesByDir: ReadonlyMap<string, string[]>,
 ): Promise<WorkspacePackage[]> {
-  const candidateDirs = new Set<string>()
-  for (const entry of [...discoveredConfigs, ...scannedFiles]) {
-    let dir = path.posix.dirname(entry.rel)
-    while (dir && dir !== '.') {
-      candidateDirs.add(dir)
-      const parent = path.posix.dirname(dir)
-      dir = parent === dir ? '' : parent
+  let candidates: Set<string> | undefined
+  const candidateDirs = () => {
+    if (candidates) return candidates
+    candidates = new Set()
+    for (const entry of [...discoveredConfigs, ...scannedFiles]) {
+      for (let dir = path.posix.dirname(entry.rel); dir !== '.' && !candidates.has(dir); dir = path.posix.dirname(dir)) {
+        candidates.add(dir)
+      }
     }
+    return candidates
   }
 
   const packages = new Map<string, WorkspacePackage>()
@@ -359,14 +361,14 @@ export async function loadWorkspacePackages(
     if (text === null) continue
     const baseDir = path.posix.dirname(cfg.rel) === '.' ? '' : path.posix.dirname(cfg.rel)
     const patterns = parsePnpmWorkspacePatterns(text)
-    for (const dir of expandDirGlobs(baseDir, patterns, candidateDirs)) {
+    for (const dir of expandDirGlobs(baseDir, patterns, candidateDirs())) {
       addPkg(dir, pkgNameByDir.get(dir) ?? dir, 'pnpm-workspace')
     }
   }
 
   // 2. package.json#workspaces
   for (const [dir, rawPatterns] of pkgWorkspacesByDir) {
-    for (const pkgDir of expandDirGlobs(dir, rawPatterns, candidateDirs)) {
+    for (const pkgDir of expandDirGlobs(dir, rawPatterns, candidateDirs())) {
       addPkg(pkgDir, pkgNameByDir.get(pkgDir) ?? pkgDir, 'package-workspaces')
     }
   }
@@ -387,7 +389,7 @@ export async function loadWorkspacePackages(
       ...parsed.members,
       ...parsed.exclude.map((item) => (item.startsWith('!') ? item : `!${item}`)),
     ]
-    for (const memberDir of expandDirGlobs(dir, patterns, candidateDirs)) {
+    for (const memberDir of expandDirGlobs(dir, patterns, candidateDirs())) {
       let memberCargo = cargoCache.get(memberDir)
       if (!memberCargo) {
         const memberText = await readTrackedFile(root, `${memberDir}/Cargo.toml`, trackedMap)
@@ -538,7 +540,7 @@ export function computeCrossPackageImpact(
     if (!fromPkg || !toPkg || fromPkg.dirPrefix === toPkg.dirPrefix) continue
     const bucket = getBucket(fromPkg, toPkg)
     bucket.callKeys.add(
-      `${row.via.callSite.file}\u0000${row.via.callSite.line}\u0000${row.via.fromId ?? ''}\u0000${row.via.toId}`,
+      `${row.via.callSite.file}\u0000${row.via.callSite.offset ?? row.via.callSite.line}\u0000${row.via.fromId ?? ''}\u0000${row.via.toId}`,
     )
   }
 

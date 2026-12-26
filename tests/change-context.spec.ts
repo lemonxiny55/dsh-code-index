@@ -125,8 +125,8 @@ const TB_WEAK = 'src/tb-weak.ts'
 const TB_STRONG = 'src/tb-strong.ts'
 const TB_ENTRY = 'src/tb-entry.ts'
 const tbTarget = sym(TB_TARGET, 'target', 'function', 1, { endLine: 2 })
-const tbWeak = sym(TB_WEAK, 'weakCaller', 'function', 1, { endLine: 2, exported: false })
-const tbStrong = sym(TB_STRONG, 'strongCaller', 'function', 1, { endLine: 2, exported: false })
+const tbWeak = sym(TB_WEAK, 'weakCaller', 'function', 1, { endLine: 2, exported: true })
+const tbStrong = sym(TB_STRONG, 'strongCaller', 'function', 1, { endLine: 2, exported: true })
 const tbEntry = sym(TB_ENTRY, 'entryFn', 'function', 1, { endLine: 3 })
 const tiebreakFixture = repo([
   file(TB_TARGET, [tbTarget]),

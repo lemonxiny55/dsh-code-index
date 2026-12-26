@@ -67,7 +67,7 @@ export function summarizeEvidence(index: RepoIndex, options: {
       const edges = graph.outgoing.get(seed.id) ?? []
       for (const call of index.files.find(file => file.path === seed.file)?.calls ?? []) {
         if (call.fromId !== seed.id) continue
-        if (!edges.some(edge => edge.callSite.file === seed.file && edge.callSite.line === call.line && edge.name === call.name)) {
+        if (!edges.some(edge => edge.callSite.file === seed.file && edge.callSite.line === call.line && edge.callSite.offset === call.offset && edge.name === call.name)) {
           unresolved.push({ file: seed.file, line: call.line, name: call.name })
         }
       }

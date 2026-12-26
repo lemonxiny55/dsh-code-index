@@ -53,17 +53,28 @@ export async function canonicalRepoRoot(root: string): Promise<string> {
   return path.normalize(resolved)
 }
 
+/** A managed snapshot is shared with derived indexes. Freeze only new plain data:
+ * unchanged rows are already frozen by the previous publication. */
+function freezeSnapshot(value: unknown): void {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return
+  for (const child of Object.values(value)) freezeSnapshot(child)
+  Object.freeze(value)
+}
+
 /**
- * Bounded per-worktree context cache. Every tool read performs a cheap mtime
- * scan and reparses only files dirtied by watcher events or scan metadata.
+ * Bounded per-worktree context cache. Each read verifies repository content; only changed or explicitly dirty files re-parse.
  */
 export class RepoContextManager {
   private readonly contexts = new Map<string, RepoContext>()
   private readonly options: Required<Omit<RepoContextManagerOptions, 'onRefresh'>> &
     Pick<RepoContextManagerOptions, 'onRefresh'>
   private disposed = false
+  private shutdown?: Promise<void>
+  private closing = new Set<Promise<void>>()
+  private watcherExclusions: string
 
   constructor(options: RepoContextManagerOptions) {
+    this.watcherExclusions = JSON.stringify(options.indexOptions().excludeDirs ?? [])
     this.options = {
       indexOptions: options.indexOptions,
       resolveCacheLocation: options.resolveCacheLocation ?? ((repoRoot) => resolveCacheLocation(repoRoot)),
@@ -77,6 +88,8 @@ export class RepoContextManager {
   async get(root: string, force = false, session?: RepoSessionRef): Promise<RepoIndex> {
     if (this.disposed) throw new Error('repo context manager is disposed')
     const canonical = await canonicalRepoRoot(root)
+    // dispose() can complete while realpath is pending, before a context exists.
+    if (this.disposed) throw new Error('repo context manager is disposed')
     const key = cacheKeyForRoot(canonical)
     let context = this.contexts.get(key)
     if (!context) {
@@ -106,9 +119,10 @@ export class RepoContextManager {
     // A filesystem event can arrive while the first refresh is in flight.
     // Drain its dirty set before returning so the requesting tool sees it.
     while (!context.disposed && context.dirtyFiles.size > 0) {
-      if (context.refresh) await context.refresh
+      if (context.refresh) index = await context.refresh
       else index = await this.refresh(context, false, false)
     }
+    if (this.disposed) throw new Error('repo context manager is disposed')
     const location = context.lastCacheLocation ?? this.options.resolveCacheLocation(context.root)
     await recordCacheAccess(location, {
       canonicalRoot: context.root,
@@ -124,27 +138,39 @@ export class RepoContextManager {
     return this.contexts.get(key)
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return
+  dispose(): Promise<void> {
+    if (this.shutdown) return this.shutdown
     this.disposed = true
     const contexts = [...this.contexts.values()]
     this.contexts.clear()
-    await Promise.all(contexts.map((context) => this.disposeContext(context)))
+    // Evicted contexts have already left the LRU but can still own a parser refresh.
+    this.shutdown = Promise.all([...this.closing, ...contexts.map(context => this.disposeContext(context))]).then(() => {})
+    return this.shutdown
+  }
+
+  private closeInBackground(work: Promise<void>): void {
+    const closing = work.catch(error => {
+      console.warn('[dsh-code-index] watcher cleanup failed:', error)
+    })
+    this.closing.add(closing)
+    void closing.then(() => this.closing.delete(closing))
   }
 
   reconfigure(options: { watch?: boolean; debounceMs?: number }): void {
+    if (this.disposed) return
     if (options.debounceMs !== undefined) this.options.debounceMs = Math.max(20, options.debounceMs)
-    if (options.watch === undefined || options.watch === this.options.watch) return
-    this.options.watch = options.watch
+    const exclusions = JSON.stringify(this.options.indexOptions().excludeDirs ?? [])
+    const watch = options.watch ?? this.options.watch
+    if (watch === this.options.watch && exclusions === this.watcherExclusions) return
+    this.options.watch = watch
+    this.watcherExclusions = exclusions
     for (const context of this.contexts.values()) {
-      if (options.watch) this.attachWatcher(context)
-      else {
-        if (context.debounceTimer) clearTimeout(context.debounceTimer)
-        context.debounceTimer = null
-        const watcher = context.watcher
-        context.watcher = null
-        void watcher?.close()
-      }
+      if (context.debounceTimer) clearTimeout(context.debounceTimer)
+      context.debounceTimer = null
+      const watcher = context.watcher
+      context.watcher = null
+      if (watcher) this.closeInBackground(watcher.close())
+      if (watch) this.attachWatcher(context)
     }
   }
 
@@ -155,15 +181,25 @@ export class RepoContextManager {
   ): Promise<RepoIndex> {
     if (context.refresh) {
       const index = await context.refresh
-      return force ? this.refresh(context, true, recordBackground) : index
+      return force && !context.disposed ? this.refresh(context, true, recordBackground) : index
     }
     const generation = context.generation
     const dirty = force ? new Set(['*']) : new Set(context.dirtyFiles)
     context.dirtyFiles.clear()
     const location = this.options.resolveCacheLocation(context.root)
-    const promise = buildIndexWithCache(context.root, this.options.indexOptions(), location.indexesDir, dirty)
+    const options = this.options.indexOptions()
+    const exclusions = JSON.stringify(options.excludeDirs ?? [])
+    const previous = context.lastCacheLocation?.cachePath === location.cachePath ? context.index : null
+    const promise = buildIndexWithCache(context.root, options, location.indexesDir, dirty, previous)
       .then((index) => {
+        freezeSnapshot(index)
         if (!context.disposed && context.generation === generation) {
+          // If a read raced a storage/scope change, finish that old write but do not publish it.
+          if (this.options.resolveCacheLocation(context.root).cachePath !== location.cachePath ||
+              JSON.stringify(this.options.indexOptions().excludeDirs ?? []) !== exclusions) {
+            context.dirtyFiles.add('') // re-observe scope, without forcing unchanged files through the parser
+            return index
+          }
           context.index = index
           context.lastCacheLocation = location
           context.lastRefreshAt = Date.now()
@@ -202,11 +238,12 @@ export class RepoContextManager {
     })
     context.watcher = watcher
     watcher.on('all', (event, absolute) => {
-      if (context.disposed || !['add', 'change', 'unlink'].includes(event)) return
+      if (context.disposed || context.watcher !== watcher || !['add', 'change', 'unlink'].includes(event)) return
       const rel = path.relative(context.root, absolute).split(path.sep).join('/')
       if (!rel || ignoredRelativePath(rel, this.options.indexOptions())
         || isGitIgnoredPath(context.root, rel, context.ignoreMatcherCache)) return
       if (
+        path.posix.basename(rel) !== '.gitignore' &&
         !SUPPORTED_EXTS.has(path.extname(rel).toLowerCase()) &&
         !isResolutionConfigPath(rel, context.index?.resolution?.configFiles)
       ) return
@@ -234,7 +271,7 @@ export class RepoContextManager {
       const oldest = this.contexts.entries().next().value as [string, RepoContext] | undefined
       if (!oldest) return
       this.contexts.delete(oldest[0])
-      void this.disposeContext(oldest[1])
+      this.closeInBackground(this.disposeContext(oldest[1]))
     }
   }
 
@@ -245,8 +282,7 @@ export class RepoContextManager {
     context.debounceTimer = null
     const watcher = context.watcher
     context.watcher = null
-    if (watcher) await watcher.close()
-    await context.refresh?.catch(() => undefined)
+    try { await watcher?.close() } finally { await context.refresh?.catch(() => undefined) }
     context.dirtyFiles.clear()
     context.ignoreMatcherCache.clear()
     context.index = null

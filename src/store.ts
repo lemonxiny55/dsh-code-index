@@ -328,10 +328,12 @@ const registryWriteQueues = new Map<string, Promise<unknown>>()
 function withRegistryLock<T>(registryPath: string, fn: () => Promise<T>): Promise<T> {
   const lockKey = cacheKeyForRoot(registryPath)
   const previous = registryWriteQueues.get(lockKey) ?? Promise.resolve()
-  const next = previous.catch(() => undefined).then(fn)
-  const tail = next.finally(() => {
+  const next = previous.then(fn)
+  // The scheduling tail never rejects; only the returned operation propagates errors.
+  const tail = next.then(cleanup, cleanup)
+  function cleanup() {
     if (registryWriteQueues.get(lockKey) === tail) registryWriteQueues.delete(lockKey)
-  })
+  }
   registryWriteQueues.set(lockKey, tail)
   return next
 }

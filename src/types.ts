@@ -1,8 +1,8 @@
 /** Shared data model for dsh-code-index. */
 
 /** On-disk cache layout version. Bump when persisted graph/symbol shapes change. */
-// v5 adds lightweight path-alias resolution metadata and config mtimes (no source text).
-export const REPO_INDEX_SCHEMA_VERSION = 5 as const
+// v6 ties indexed rows to source content and records precise call locations.
+export const REPO_INDEX_SCHEMA_VERSION = 6 as const
 
 export type SymbolKind =
   | 'function'
@@ -54,6 +54,8 @@ export interface SymbolInfo {
   endLine: number
   /** Normalized public/export status by language; Rust: unrestricted `pub` only. */
   exported: boolean
+  /** Names this declaration exposes through a JS/TS module, including aliases/default. */
+  exportNames?: string[]
   /** Short human-readable signature, e.g. `greet(name: string)` — empty when n/a. */
   signature: string
   /** Owners only; excludes the symbol itself. Empty at module level. */
@@ -87,6 +89,10 @@ export interface CallInfo {
   name: string
   /** 1-based line of the call expression. */
   line: number
+  /** File-local start index of the captured callee, not an identity across edits. */
+  offset?: number
+  /** True when a local value (e.g. a parameter) hides the matching JS/TS import. */
+  shadowedImport?: true
   /** Enclosing function/method name, or '' for a module-level call. */
   from: string
   /** Structural owner from AST containment; null at module level. */
@@ -96,6 +102,8 @@ export interface CallInfo {
 }
 
 export interface IndexedFile {
+  /** Digest of the exact bytes parsed (never the source body). */
+  sourceDigest?: string
   /** Syntax/read completeness, not a typecheck or HarmonyOS runtime verdict. */
   diagnostic?: ParseDiagnostic
   /** Repo-relative path (forward-slash). */

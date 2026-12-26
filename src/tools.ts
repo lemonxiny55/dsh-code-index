@@ -5,7 +5,7 @@ import path from 'node:path'
 import { buildIndexWithCache, findRepoRoot } from './buildIndex.js'
 import { renderHit, searchSymbols } from './search.js'
 import { rankRepoMap, renderRepoMap } from './repomap.js'
-import { symbolRefs } from './refgraph.js'
+import { registerQuerySnapshot, queryRefs } from './refgraph.js'
 import { findCycles, findOrphanModules } from './health.js'
 import {
   buildChangeContext,
@@ -82,7 +82,7 @@ export async function getIndex(
   force = false,
   session?: RepoSessionRef,
 ): Promise<RepoIndex> {
-  if (activeRepoContexts) return activeRepoContexts.get(root, force, session)
+  if (activeRepoContexts) return registerQuerySnapshot(await activeRepoContexts.get(root, force, session))
   const canonical = await canonicalRepoRoot(root).catch(() => path.resolve(root))
   const location = resolveConfiguredCacheLocation(canonical)
   const index = await buildIndexWithCache(
@@ -412,8 +412,9 @@ export const tools = [
       try {
         const root = await resolveRoot(args.repoRoot, exec)
         const index = await getIndex(root, false, sessionRefFromExec(exec))
-        const refs = symbolRefs(index, args.symbol, args.limit ?? 50)
         const direction = args.direction ?? 'both'
+        const refs = queryRefs(index, args.symbol, args.limit ?? 50, direction)
+        const count = (shown: number, total: number) => shown === total ? String(total) : `${shown} of ${total} shown`
         const lines: string[] = []
 
         if (refs.defs.length > 0) {
@@ -426,16 +427,16 @@ export const tools = [
         }
 
         if (direction === 'callers' || direction === 'both') {
-          lines.push('', `callers (${refs.callers.length}):`)
-          if (refs.callers.length === 0) lines.push('  (none found in current index/static resolution; not proof of no callers)')
+          lines.push('', `callers (${count(refs.callers.length, refs.callerCount)}):`)
+          if (refs.callerCount === 0) lines.push('  (none found in current index/static resolution; not proof of no callers)')
           for (const caller of refs.callers) {
             lines.push(`  ${caller.file}:${caller.line}${caller.from ? ` in ${caller.from}` : ''}${caller.via ? ` [via: ${caller.via}]` : ''}`)
           }
         }
 
         if (direction === 'callees' || direction === 'both') {
-          lines.push('', `callees (${refs.callees.length}):`)
-          if (refs.callees.length === 0) lines.push('  (none)')
+          lines.push('', `callees (${count(refs.callees.length, refs.calleeCount)}):`)
+          if (refs.calleeCount === 0) lines.push('  (none)')
           for (const callee of refs.callees) {
             const target = callee.targets[0]
             lines.push(

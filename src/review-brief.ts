@@ -233,9 +233,11 @@ export async function buildReviewBrief(index: RepoIndex, change: ChangeContextRe
   const repository = await repositoryInfo(index, change)
   const indexStatus = { parsed: 0, partial: 0, failed: 0, unknown: 0 }
   for (const file of index.files) indexStatus[file.diagnostic?.status ?? 'unknown']++
-  // Preserve the analysis's weakest path grade separately from its last hop.
+  // Preserve the analysis's weakest path grade separately from its last hop,
+  // and omit internal file-local call offsets from the model-facing brief DTO.
   const relations: ReviewRelation[] = [...change.directCallers, ...change.impact].map(row => ({ kind: 'call', name: row.symbol.name,
-    file: row.symbol.file, line: row.symbol.line, depth: row.depth, resolution: row.resolution, via: row.via }))
+    file: row.symbol.file, line: row.symbol.line, depth: row.depth, resolution: row.resolution,
+    via: { ...row.via, callSite: { file: row.via.callSite.file, line: row.via.callSite.line } } }))
   relations.push(...change.importDependents.map(row => ({ kind: 'import' as const, ...row })))
   const { leads: testLeads, hasUnresolvedRunner } = await deriveCommandLeads(index.root, change.tests)
   const baseTests: ReviewTestLead[] = testLeads.map(({ commandLead: _omit, ...rest }) => rest)

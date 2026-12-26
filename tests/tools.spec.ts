@@ -43,7 +43,10 @@ describe('RepoContextManager', () => {
       await writeFile(source, 'export function sameMtimeReplacement() { return 4 }\n')
       await utimes(source, sourceStat.atime, sourceStat.mtime)
       const ordinaryRefresh = await manager.get(a)
-      expect(ordinaryRefresh.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))).toContain('onlyA')
+      // Equal mtime is not evidence of unchanged source; ordinary lookup must agree with force.
+      const liveNames = ordinaryRefresh.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))
+      expect(liveNames).toContain('sameMtimeReplacement')
+      expect(liveNames).not.toContain('onlyA')
       const forcedRefresh = await manager.get(a, true)
       expect(forcedRefresh.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))).toContain('sameMtimeReplacement')
     } finally {

@@ -191,6 +191,9 @@ describe('runtime prompt and Review Brief budget baselines', () => {
     // Improved recall after Phase 2 template slimming (was 3 relations / 2 tests; now >= 4 / >= 4).
     expect(output.brief.relations.length).toBeGreaterThanOrEqual(4)
     expect(output.brief.tests.length).toBeGreaterThanOrEqual(4)
+    for (const rel of output.brief.relations) {
+      if (rel.kind === 'call') expect(rel.via.callSite).not.toHaveProperty('offset')
+    }
 
     // Multi-function edit: verify higher real source density (>= 16%) fits within budgetChars: 5000.
     const multiAfter = [

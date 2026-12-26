@@ -1,10 +1,11 @@
 /** Workspace file discovery with dir exclusions and mtime tracking. */
 
-import { readFile, readdir, stat } from 'node:fs/promises'
-import { readFileSync, statSync } from 'node:fs'
+import { readFile, readdir, stat, statfs } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import ignore from 'ignore'
 import { CONFIG_BASENAMES } from './alias.js'
+import type { BigIntStats } from 'node:fs'
 import type { IndexOptions } from './types.js'
 
 export const DEFAULT_EXCLUDED_DIRS = [
@@ -56,8 +57,7 @@ export const SUPPORTED_EXTS = new Set([
 ])
 
 export type GitIgnoreMatcherCache = Map<string, {
-  mtimeMs: number
-  size: number
+  rules: string
   matcher: ReturnType<typeof ignore>
 }>
 
@@ -90,14 +90,11 @@ export function isGitIgnoredPath(
     const base = parts.slice(0, depth).join('/')
     const ignoreFile = path.join(root, base, '.gitignore')
     try {
-      const fileStat = statSync(ignoreFile)
+      const rules = readFileSync(ignoreFile, 'utf8')
       const previous = cache.get(ignoreFile)
-      let matcher = previous?.matcher
-      if (!previous || previous.mtimeMs !== fileStat.mtimeMs || previous.size !== fileStat.size) {
-        matcher = ignore().add(readFileSync(ignoreFile, 'utf8'))
-        cache.set(ignoreFile, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, matcher })
-      }
-      if (matcher) layers.push({ base, matcher })
+      const matcher = previous?.rules === rules ? previous.matcher : ignore().add(rules)
+      if (matcher !== previous?.matcher) cache.set(ignoreFile, { rules, matcher })
+      layers.push({ base, matcher })
     } catch {
       cache.delete(ignoreFile)
     }
@@ -115,6 +112,31 @@ export interface ScannedFile {
   /** Repo-relative path (forward-slash). */
   rel: string
   mtimeMs: number
+  /** Process-local, conservative content revision hint (not a persistent content hash). */
+  stableRevision?: string
+}
+
+// These Linux filesystems provide inode change times updated by the kernel on write/utimes.
+// Unknown, remote, layered and Windows filesystems use the verified-content fallback.
+const LOCAL_FS = new Set([0x01021994, 0xef53, 0x58465342, 0x9123683e]) // tmpfs, ext, XFS, Btrfs
+async function localDevice(root: string): Promise<bigint | undefined> {
+  if (process.platform !== 'linux') return
+  try {
+    const fs = await statfs(root)
+    if (LOCAL_FS.has(fs.type >>> 0)) return (await stat(root, { bigint: true })).dev
+  } catch { /* no trusted identity source */ }
+}
+
+function sourceStat(st: BigIntStats, dev?: bigint): Pick<ScannedFile, 'mtimeMs' | 'stableRevision'> {
+  const mtimeMs = Number(st.mtimeNs / 1_000_000_000n) * 1000 + Number(st.mtimeNs % 1_000_000_000n) / 1e6
+  const now = Date.now()
+  // Never promote a newly written revision during its filesystem timestamp tick, or
+  // when the wall clock disagrees with the monotonic process clock. No stamp survives restart.
+  const quiet = st.ctimeNs > 0n && st.ctimeNs / 1_000_000n < BigInt(now - 2000) &&
+    Math.abs(now - (performance.timeOrigin + performance.now())) < 1000
+  return { mtimeMs, ...(dev === st.dev && st.ino !== 0n && quiet ? {
+    stableRevision: [dev, st.ino, st.size, st.ctimeNs, st.mtimeNs].join(':'),
+  } : {}) }
 }
 
 export interface ScanRepoResult {
@@ -134,23 +156,25 @@ export async function scanRepoWithConfigs(
   const excluded = new Set([...DEFAULT_EXCLUDED_DIRS, ...(options.excludeDirs ?? [])])
   const files: ScannedFile[] = []
   const configFiles: ScannedFile[] = []
+  const device = await localDevice(root)
   const queue: Array<[string, string, IgnoreLayer[]]> = [[root, '', []]] // [absDir, relDir, inherited ignore files]
 
   while (queue.length) {
     const [absDir, relDir, inherited] = queue.pop()!
-    let layers = inherited
-    try {
-      const rules = await readFile(path.join(absDir, '.gitignore'), 'utf8')
-      layers = [...inherited, { base: relDir, matcher: ignore().add(rules) }]
-    } catch {
-      // Missing or unreadable ignore file does not prevent indexing.
-    }
     let entries
     try {
       entries = await readdir(absDir, { withFileTypes: true })
     } catch {
       continue // unreadable dir: skip into the void
     }
+    let layers = inherited
+    if (entries.some(entry => entry.name === '.gitignore')) {
+      try {
+        const rules = await readFile(path.join(absDir, '.gitignore'), 'utf8')
+        layers = [...inherited, { base: relDir, matcher: ignore().add(rules) }]
+      } catch { /* ignore unreadable rules, as before */ }
+    }
+    const pending: Promise<void>[] = []
     for (const entry of entries) {
       const abs = path.join(absDir, entry.name)
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name
@@ -161,16 +185,16 @@ export async function scanRepoWithConfigs(
         const isSource = SUPPORTED_EXTS.has(path.extname(entry.name).toLowerCase())
         const isConfig = CONFIG_BASENAMES.has(entry.name)
         if (!isSource && !isConfig) continue
-        try {
-          const st = await stat(abs)
-          const row: ScannedFile = { abs, rel, mtimeMs: st.mtimeMs }
+        pending.push(stat(abs, { bigint: true }).then(st => {
+          const row: ScannedFile = { abs, rel, ...sourceStat(st, device) }
           if (isSource) files.push(row)
           if (isConfig) configFiles.push(row)
-        } catch {
-          // race: file deleted mid-scan — ignore
-        }
+        }, () => { /* deleted mid-scan */ }))
+        // Bound outstanding filesystem requests even for a single very wide directory.
+        if (pending.length === 16) { await Promise.all(pending); pending.length = 0 }
       }
     }
+    await Promise.all(pending)
   }
 
   files.sort((a, b) => a.rel.localeCompare(b.rel))

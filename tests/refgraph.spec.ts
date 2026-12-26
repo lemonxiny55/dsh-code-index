@@ -64,7 +64,7 @@ describe('extractAll — call sites', () => {
 
   it('attributes a module-level call to the empty scope', async () => {
     const { calls } = await extractAll('bootstrap()\n', 'typescript')
-    expect(calls).toEqual([{ name: 'bootstrap', line: 1, from: '', fromId: null, qualifier: null }])
+    expect(calls).toEqual([{ name: 'bootstrap', line: 1, offset: 0, from: '', fromId: null, qualifier: null }])
   })
 
   it('captures calls across python, go, rust, java and c', async () => {

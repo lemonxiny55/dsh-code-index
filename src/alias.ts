@@ -9,6 +9,7 @@
 
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type {
   OhPackageScope,
   PackageExportsScope,
@@ -551,35 +552,6 @@ function parseOhPackage(
   }
 }
 
-async function canReuseResolutionConfig(
-  root: string,
-  discoveredConfigs: readonly ConfigFileEntry[],
-  previous: ResolutionConfig,
-  forcePaths: ReadonlySet<string>,
-): Promise<boolean> {
-  if (forcePaths.has('*')) return false
-  if (previous.workspacePackages === undefined) return false
-  const prevByPath = new Map(previous.configFiles.map((entry) => [entry.path, entry.mtimeMs]))
-  const discoveredPaths = new Set<string>()
-  for (const cfg of discoveredConfigs) {
-    discoveredPaths.add(cfg.rel)
-    if (forcePaths.has(cfg.rel)) return false
-    if (prevByPath.get(cfg.rel) !== cfg.mtimeMs) return false
-  }
-  for (const tracked of previous.configFiles) {
-    if (forcePaths.has(tracked.path)) return false
-    if (discoveredPaths.has(tracked.path)) continue
-    const abs = path.join(root, ...tracked.path.split('/'))
-    try {
-      const st = await stat(abs)
-      if (!st.isFile() || st.mtimeMs !== tracked.mtimeMs) return false
-    } catch {
-      return false
-    }
-  }
-  return true
-}
-
 function parsePackageWorkspaces(parsed: Record<string, unknown>): string[] {
   const raw = parsed.workspaces
   if (Array.isArray(raw)) {
@@ -593,18 +565,16 @@ function parsePackageWorkspaces(parsed: Record<string, unknown>): string[] {
 
 /**
  * Load and normalize repository-local alias/export/dependency/workspace configs.
- * Reuses `previous` without re-reading JSON when all config mtimes match.
+ * Re-evaluate external and previously missing extends targets and workspace membership.
+ * The small derived result may share its previous identity; do not infer the result from mtimes.
  */
 export async function loadResolutionConfig(
   root: string,
   discoveredConfigs: readonly ConfigFileEntry[],
   previous?: ResolutionConfig,
-  forcePaths: ReadonlySet<string> = new Set(),
+  _forcePaths: ReadonlySet<string> = new Set(),
   scannedFiles: readonly ConfigFileEntry[] = [],
 ): Promise<ResolutionConfig | undefined> {
-  if (previous && (await canReuseResolutionConfig(root, discoveredConfigs, previous, forcePaths))) {
-    return previous
-  }
   if (discoveredConfigs.length === 0) return undefined
 
   const trackedMap = new Map<string, number>()
@@ -687,7 +657,8 @@ export async function loadResolutionConfig(
     (a, b) => b.scopeDir.length - a.scopeDir.length || a.scopeDir.localeCompare(b.scopeDir),
   )
 
-  return { configFiles, tsConfigs, packageExports, ohPackages, workspacePackages }
+  const result = { configFiles, tsConfigs, packageExports, ohPackages, workspacePackages }
+  return previous && isDeepStrictEqual(result, previous) ? previous : result
 }
 
 /* -------------------------------------------------------------------------- */

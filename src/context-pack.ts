@@ -1,4 +1,4 @@
-import { buildReferenceGraph, type ReferenceGraph } from './refgraph.js'
+import { graphForQuery, type ReferenceGraph } from './refgraph.js'
 import { compactEvidence, renderEvidenceSummary, summarizeEvidence, type EvidenceGap, type EvidenceSummary } from './evidence-summary.js'
 import type { ResolutionLabel } from './refgraph.js'
 import type { RepoIndex, SymbolInfo } from './types.js'
@@ -61,7 +61,7 @@ function account(pack: ContextPack): void {
 
 export async function selectContextPack(
   index: RepoIndex, context: Omit<TaskContextResult, 'budget' | 'pack'>, budgetChars: number, maxFiles = 12,
-  graph: ReferenceGraph = buildReferenceGraph(index),
+  graph: ReferenceGraph = graphForQuery(index),
 ): Promise<ContextPack> {
   const read = sourceReader(index)
   interface Candidate { variants: ContextPackItem[]; priority: number; protected?: boolean; range?: { start: number; end: number } }
